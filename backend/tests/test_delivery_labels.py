@@ -22,7 +22,7 @@ def note():
             'exit_order_year':2026,'exit_series':'PV','exit_order_number':'88','order_date':date(2026,11,26),
             'order_number':'2026~PV~88','total':100,'subtotal':80,
             'items':[{'line':n,'sku':f'0328{n}','description':'TE LATÓN HEMBRA','quantity':float(n), 'unit':'UD',
-                      'dispatch_delegation':'Almeiras','unit_price':12,'total':12} for n in range(1,5)]}
+                      'dispatch_delegation':'Almeiras','supplier_reference':'PROV-03283','unit_price':12,'total':12} for n in range(1,5)]}
 
 
 def test_query_scope_dates_company_series_pagination_and_parameterization(monkeypatch):
@@ -95,6 +95,7 @@ def test_listing_and_print_are_scoped_and_prices_not_exposed(staff,monkeypatch):
     assert calls[-1]['delegation_keys']==[(1,'00'),(1,'02')]
     assert len(body['delegations'])==2
     assert 'total' not in body['items'][0] and 'unit_price' not in body['items'][0]['items'][0]
+    assert body['items'][0]['items'][0]['supplier_reference']=='PROV-03283'
     assert client.get('/api/v1/store/delivery-labels?delegation=2:00').status_code==403
     payload={'documents':[{'company':1,'year':2026,'series':'AL','number':123,'detail':True,'packing':True,'quantities':{'1':2,'2':0}}]}
     response=client.post('/api/v1/store/delivery-labels/pdf',json=payload)
@@ -160,3 +161,64 @@ def test_material_thumbnail_is_embedded_without_serial_number():
     pdf=generate_pdf([(n,True,False,{})],{n['items'][0]['sku']:image.getvalue()})
     assert b'/Subtype /Image' in pdf
     assert len(re.findall(rb'/Type /Page\b',pdf))==1
+
+
+def test_label_layout_separates_customer_and_centers_barcode_captions():
+    from io import BytesIO
+    from reportlab.pdfgen.canvas import Canvas
+    from reportlab.lib.units import mm
+    from app.delivery_label_pdf import detail_page, packing_page, WIDTH
+
+    class Recorder(Canvas):
+        def __init__(self):
+            super().__init__(BytesIO()); self.placed=[]
+        def drawString(self,x,y,value,*args,**kwargs):
+            self.placed.append(('left',x,y,value))
+            return super().drawString(x,y,value,*args,**kwargs)
+        def drawCentredString(self,x,y,value,*args,**kwargs):
+            self.placed.append(('center',x,y,value))
+            return super().drawCentredString(x,y,value,*args,**kwargs)
+
+    n=note(); n['customer_tax_id']='B12345678'
+    n['store_name']='Bermúdez Ulloa Ferrol'
+    item={**n['items'][0], 'supplier_reference':'PROV-03283', 'dispatch_delegation':n['store_name']}
+    c=Recorder(); detail_page(c,n,item,1,1,None)
+    customer=next(p for p in c.placed if p[3].startswith('CLIENTE:'))
+    header=next(p for p in c.placed if p[3]=='BERMÚDEZ ULLOA')
+    assert customer[2] == pytest.approx(3.2*mm) and customer[2] < header[2]
+    assert any(p[3]=='DELEGACIÓN DE DESPACHO: Ferrol' for p in c.placed)
+    assert any(p[3]=='Ref. proveedor: PROV-03283' for p in c.placed)
+    for value in (item['sku'],'ALBARÁN 2026/AL/123'):
+        caption=next(p for p in c.placed if p[0]=='center' and p[3]==value)
+        assert caption[1] == pytest.approx(WIDTH/2)
+
+    c=Recorder(); packing_page(c,n,[item],1,1)
+    assert not any(n['customer_address'] in p[3] for p in c.placed)
+    assert any(p[3]=='NIF: B12345678' for p in c.placed)
+    assert any(p[3]=='DELEGACIÓN DE DESPACHO: Ferrol' for p in c.placed)
+    for value in ('PEDIDO 2026/PV/88','ALBARÁN 2026/AL/123'):
+        caption=next(p for p in c.placed if p[0]=='center' and p[3]==value)
+        assert caption[1] == pytest.approx(WIDTH/2)
+    n['exit_order_number']=None
+    c=Recorder(); packing_page(c,n,[item],1,1)
+    assert any(p[3]=='NIF: B12345678' for p in c.placed)
+
+
+def test_supplier_reference_is_read_from_delivery_line(monkeypatch):
+    statements=[]
+    common={'CodigoEmpresa':1,'EjercicioAlbaran':2026,'SerieAlbaran':'AL','NumeroAlbaran':123}
+    class Cursor:
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def execute(self,sql,params):statements.append(sql)
+        def fetchall(self):
+            if len(statements)==1:return [{**common,'FechaAlbaran':date(2026,11,27)}]
+            return [{**common,'Orden':1,'CodigoArticulo':'03283','CodigoAlternativo2':'  PROV-03283  '}]
+    class Connection:
+        def cursor(self):return Cursor()
+    @contextmanager
+    def connect():yield Connection()
+    monkeypatch.setattr(erp_db,'connect_sqlserver',connect)
+    result=erp_db.fetch_customer_delivery_notes('CLI1')
+    assert 'l.CodigoAlternativo2' in statements[1]
+    assert result[0]['items'][0]['supplier_reference']=='PROV-03283'

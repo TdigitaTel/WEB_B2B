@@ -8,13 +8,14 @@ require.extensions['.css']=m=>m.exports={};
 URL.createObjectURL=()=> 'blob:preview';URL.revokeObjectURL=()=>{};
 const React=require('react'),{createRoot}=require('react-dom/client'),View=require('../app/DeliveryLabels.tsx').default;
 const root=createRoot(document.getElementById('root')),calls=[];
-const item={line:7,sku:'03283',description:'TE LATÓN',quantity:10,unit:'PZ',dispatch_delegation:'Almeiras'};
+const item={line:7,sku:'03283',description:'TE LATÓN',supplier_reference:'PROV-03283',quantity:10,unit:'PZ',dispatch_delegation:'Almeiras'};
 const note={id:'1:2026~AL~10',number:'2026-AL-10',company_code:1,year:2026,series:'AL',document_number:'10',created_at:'2026-11-27',order_number:'2026~PV~20',order_date:'2026-11-26',customer_code:'CLI',customer_name:'Cliente',store_code:'00',store_name:'Almeiras',items:[item]};
 global.fetch=async(url,options={})=>{calls.push([String(url),options]);if(String(url).endsWith('/pdf'))return new Response('%PDF-demo',{headers:{'Content-Type':'application/pdf','X-Label-Count':'3'}});return new Response(JSON.stringify(String(url).includes('/preferences')?{printer_name:'Zebra usuario',dpi:203}:{items:[note],page:1,has_more:true,delegations:[{id:'1:00',company:1,code:'00',name:'Almeiras'}]}))};
 const button=text=>[...document.querySelectorAll('button')].find(b=>b.textContent.startsWith(text));
 (async()=>{
  await React.act(async()=>root.render(React.createElement(View)));
  assert.match(document.body.textContent,/Zebra usuario/);
+ assert.match(document.body.textContent,/Ref. proveedor: PROV-03283/);
  assert.equal(document.querySelectorAll('form select option').length,2,'Only authorized delegations are listed');
  await React.act(async()=>document.querySelector('[aria-label="Seleccionar albarán 2026-AL-10"]').click());
  const copies=document.querySelector('.label-lines input');

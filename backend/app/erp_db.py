@@ -573,7 +573,7 @@ def fetch_customer_delivery_notes(customer_code: str | None, limit: int = 200, d
             + where + filters_sql + " "
             "ORDER BY FechaAlbaran DESC, EjercicioAlbaran DESC, SerieAlbaran DESC, NumeroAlbaran DESC" + page_sql + ") "
             + "SELECT l.CodigoEmpresa, l.EjercicioAlbaran, l.SerieAlbaran, l.NumeroAlbaran, l.Orden, l.CodigoArticulo, "
-            "l.DescripcionArticulo, l.Descripcion2Articulo, l.UnidadMedida1_, l.Unidades, l.Precio, "
+            "l.DescripcionArticulo, l.Descripcion2Articulo, l.CodigoAlternativo2, l.UnidadMedida1_, l.Unidades, l.Precio, "
             "l.[%Descuento] AS Descuento, l.ImporteNeto, l.BaseImponible, l.[%Iva] AS Iva, "
             "l.CuotaIva, l.ImporteLiquido, l.CodigoAlmacen, COALESCE(NULLIF(dw.Delegacion, ''), dh.Delegacion) AS DispatchDelegation "
             f"FROM {schema}.{lines_table} l INNER JOIN selected s ON s.CodigoEmpresa=l.CodigoEmpresa "
@@ -591,6 +591,7 @@ def fetch_customer_delivery_notes(customer_code: str | None, limit: int = 200, d
         key = (line.get("CodigoEmpresa"), _document_id(line["EjercicioAlbaran"], line["SerieAlbaran"], line["NumeroAlbaran"]))
         lines_by_document.setdefault(key, []).append({
             "line": int(line.get("Orden") or 0), "sku": str(line.get("CodigoArticulo") or "").strip(),
+            "supplier_reference": str(line.get("CodigoAlternativo2") or "").strip(),
             "description": " ".join(part for part in (str(line.get("DescripcionArticulo") or "").strip(), str(line.get("Descripcion2Articulo") or "").strip()) if part),
             "unit": str(line.get("UnidadMedida1_") or "UD").strip(), "quantity": float(line.get("Unidades") or 0),
             "unit_price": float(line.get("Precio") or 0), "discount_pct": float(line.get("Descuento") or 0),

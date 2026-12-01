@@ -94,7 +94,7 @@ def listing(document_number: str = Query('', max_length=100), date_from: date | 
     clean = []
     for row in rows[:25]:
         clean.append({k: v for k, v in row.items() if k not in {'subtotal', 'tax_total', 'total', 'items'}} | {
-            'items': [{k: v for k, v in item.items() if k in {'line', 'sku', 'description', 'quantity', 'unit', 'warehouse', 'dispatch_delegation'}} for item in row['items']]})
+            'items': [{k: v for k, v in item.items() if k in {'line', 'sku', 'description', 'supplier_reference', 'quantity', 'unit', 'warehouse', 'dispatch_delegation'}} for item in row['items']]})
     return {'items': clean, 'page': page, 'has_more': len(rows)>25,
             'delegations': [{'id': d.id, 'name': d.name, 'company': d.company, 'code': d.code} for d in stores]}
 
