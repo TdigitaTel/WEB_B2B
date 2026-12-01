@@ -22,19 +22,19 @@ En **Parámetros → Etiquetas por movimiento**, con el permiso `settings`, se g
 
 Solo está implementada la impresión de albaranes de venta. En los demás tipos se pueden preparar parámetros; la interfaz avisa de que aún no tienen impresión.
 
-Cada movimiento configura tamaño de etiqueta (101,6 × 76,2 mm o 101,6 × 152,4 mm), impresora general, resolución 203/300/600 dpi, copias por documento (1 por defecto, máximo 20) y presencia de miniaturas en etiquetas. No existe una configuración universal de copias para todos los movimientos: cada uno tiene sus propios valores generales.
+Cada movimiento configura tamaño de etiqueta (101,6 × 76,2 mm o 101,6 × 152,4 mm), copias por documento (1 por defecto, máximo 20) y presencia de miniaturas en etiquetas. La impresora y la resolución se seleccionan en el diálogo del navegador o del controlador, no en la web. No existe una configuración universal de copias para todos los movimientos: cada uno tiene sus propios valores generales.
 
 Las copias se aplican de manera uniforme a todas las etiquetas de material y a todas las páginas del packing. Por ejemplo: 4 materiales y 2 etiquetas de packing con 2 copias generan 12 etiquetas. No se divide ni modifica la cantidad de mercancía. La API toma copias, tamaño e imágenes de los parámetros guardados; no admite copias por línea enviadas por el navegador. Los cambios generales llevan versión para evitar sobrescribir cambios concurrentes.
 
-## Impresoras por usuario
+## Impresión con el navegador
 
-En «Mi impresora» el usuario puede heredar la impresora general del movimiento o seleccionar una propia. La resolución se hereda de la configuración general cuando no hay una impresora personal. El tamaño, copias e imágenes siempre son generales. La API admite preferencias de impresora separadas por usuario y tipo de movimiento; la pantalla actual permite editar las de albaranes de venta.
+Seleccionar albaranes, marcar detalle y/o packing y pulsar «Preparar etiquetas». La vista previa muestra el PDF generado. «Imprimir etiquetas» solicita la ventana de impresión del PDF, donde el usuario selecciona la Zebra o cualquier impresora instalada en su ordenador. No se listan ni seleccionan dispositivos desde la web y no se requieren programas adicionales.
 
-Se conservan las impresoras personales anteriores guardadas en `label_printer_preferences`: se usan como respaldo para albaranes de venta hasta que el usuario guarde una preferencia por movimiento. Guardar una impresora vacía selecciona explícitamente la general y no reactiva después la preferencia antigua.
+El botón se habilita cuando se carga el visor. No imprime la página de la aplicación ni confirma que el trabajo haya salido: la impresión se confirma en el diálogo del navegador. Si el visor no permite abrir ese diálogo, usar «Abrir PDF» (nueva pestaña) y su botón de imprimir, o «Descargar PDF».
 
-La impresión directa requiere [QZ Tray](https://qz.io/download/) instalado y abierto en el ordenador del usuario. Lista impresoras instaladas en ese equipo, incluidas las impresoras de red añadidas por IP en Windows. No explora automáticamente todos los dispositivos de la red. Cada puesto debe tener instalado su controlador y configurada la impresora correspondiente.
+Seleccionar en el controlador el tamaño mostrado, tamaño real / 100 % y una copia. Las copias configuradas por movimiento ya están repetidas dentro del archivo: aumentar las copias del diálogo las multiplicaría otra vez. El navegador no permite imponer una impresora ni guardar una selección por usuario desde la web.
 
-QZ envía el PDF con el tamaño real capturado al generar la vista previa, sin escalado, usando el controlador instalado y su resolución configurada. Puede pedir autorización para conectar e imprimir: esta versión no añade certificados ni firmas para impresión silenciosa ni desactiva la seguridad. La confirmación indica envío a la cola, no salida física. El PDF puede descargarse e imprimirse al 100 %.
+Se retira la dependencia de QZ Tray y sus controles de búsqueda e impresión. Los datos antiguos de impresoras y las API de preferencias se conservan para no perder configuración, pero no se utilizan para enviar trabajos. La preferencia de miniaturas de pantalla sigue funcionando.
 
 ## Etiquetas
 
