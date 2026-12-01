@@ -167,6 +167,37 @@ def test_material_thumbnail_is_embedded_without_serial_number():
     assert len(re.findall(rb'/Type /Page\b',pdf))==1
 
 
+def test_label_image_removes_padding_without_downsampling_or_black_transparency():
+    from PIL import Image, ImageDraw
+    from io import BytesIO
+    from app.delivery_label_pdf import label_image
+    source=Image.new('RGBA',(1200,1000),(0,0,0,0))
+    ImageDraw.Draw(source).rectangle((400,300,799,699),fill=(60,80,100,255))
+    image=BytesIO();source.save(image,format='PNG')
+    prepared=label_image(image.getvalue())
+    # 400 source pixels of material remain 400 pixels, with a small white border.
+    assert prepared.getSize()==(430,430)
+    assert prepared.getRGBData()[:3]==bytes((255,255,255))
+
+
+def test_packing_continues_after_two_materials_and_keeps_all_lines(staff,monkeypatch):
+    n=note();n['items']=n['items'][:3]
+    recorded=[]
+    from app import delivery_label_pdf
+    original=delivery_label_pdf.packing_page
+    def record(c,note,items,page,pages):
+        recorded.append(([item['line'] for item in items],page,pages))
+        return original(c,note,items,page,pages)
+    monkeypatch.setattr(delivery_label_pdf,'packing_page',record)
+    monkeypatch.setattr(module,'fetch_customer_delivery_notes',lambda *a,**kw:[n])
+    client,_=staff
+    response=client.post('/api/v1/store/delivery-labels/pdf',json={'documents':[{'company':1,'year':2026,'series':'AL','number':123,'detail':False,'packing':True}]})
+    assert response.status_code==200,response.text
+    assert response.headers['x-label-count']=='2'
+    assert len(re.findall(rb'/Type /Page\b',response.content))==2
+    assert recorded==[([1,2],1,2),([3],2,2)]
+
+
 def test_label_layout_separates_customer_and_centers_barcode_captions():
     from io import BytesIO
     from reportlab.pdfgen.canvas import Canvas

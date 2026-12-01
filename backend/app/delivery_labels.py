@@ -12,7 +12,7 @@ from .operator_permissions import delegation_scope
 from .delegations import fetch_delegations
 from .erp_db import fetch_customer_delivery_notes, fetch_product_image
 from .config import settings
-from .delivery_label_pdf import generate_pdf
+from .delivery_label_pdf import generate_pdf, packing_page_count
 from .label_settings import user_config
 from .account_permissions import effective_permissions
 
@@ -142,7 +142,7 @@ def print_labels(data: PrintIn, user: User = Depends(operator), db=Depends(get_d
             note=scoped_document(db,user,identity)
             quantities={item['line']:copies for item in note['items']}
             count=len(note['items']) if job.detail else 0
-            count+=max(1,(len(note['items'])+2)//3) if job.packing else 0
+            count+=packing_page_count(note['items']) if job.packing else 0
             total+=count*copies
             if total > 500:
                 raise HTTPException(422, 'Selecciona como máximo 500 etiquetas por impresión')
