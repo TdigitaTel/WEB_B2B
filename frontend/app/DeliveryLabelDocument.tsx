@@ -1,0 +1,12 @@
+'use client';
+import {useEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
+import DocumentDetail,{deliveryNoteStateLabel,type DocumentRow} from './DocumentDetail';
+import {request} from './label-printing';
+type Identity={company_code:number;year:number;series:string;document_number:string;number:string};
+export default function DeliveryLabelDocument({identity,showImages,onClose}:{identity:Identity;showImages:boolean;onClose:()=>void}){
+ const dialog=useRef<HTMLDialogElement>(null),[data,setData]=useState<{document:DocumentRow;can_view_prices:boolean;can_view_invoices:boolean}|null>(null),[error,setError]=useState(''),[retry,setRetry]=useState(0);
+ useEffect(()=>{const el=dialog.current;if(el&&!el.open)el.showModal();return()=>{if(el?.open)el.close()}},[]);
+ useEffect(()=>{let active=true;setData(null);setError('');const query=new URLSearchParams({company:String(identity.company_code),year:String(identity.year),series:identity.series,number:identity.document_number});request<{document:DocumentRow;can_view_prices:boolean;can_view_invoices:boolean}>(`/api/v1/store/delivery-labels/document?${query}`).then(value=>{if(active)setData(value)}).catch(e=>{if(active)setError(e.message)});return()=>{active=false}},[identity.company_code,identity.year,identity.series,identity.document_number,retry]);
+ return createPortal(<dialog ref={dialog} className="delivery-notes-dialog label-document-dialog documents-page" aria-labelledby="label-document-title" onCancel={e=>{e.preventDefault();onClose()}}><header><h2 id="label-document-title">Albarán {identity.number}</h2><button className="ghost" autoFocus aria-label="Cerrar albarán" onClick={onClose}>×</button></header>{error?<p role="alert">{error} <button className="secondary" onClick={()=>setRetry(n=>n+1)}>Reintentar</button></p>:!data?<p role="status">Consultando albarán…</p>:<><div className="document-detail"><div><small>Fecha</small><b>{data.document.created_at?new Date(data.document.created_at).toLocaleDateString("es-ES"):"—"}</b></div><div><small>Pedido</small><b>{data.document.order_number?.replaceAll("~","/")||"—"}</b></div><div><small>Estado</small><b>{deliveryNoteStateLabel(data.document.status)}</b></div></div><DocumentDetail row={data.document} showImages={showImages} canViewPrices={data.can_view_prices} canViewInvoices={data.can_view_invoices}/></>}<footer><button className="primary" onClick={onClose}>Cerrar</button></footer></dialog>,document.body);
+}

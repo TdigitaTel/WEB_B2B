@@ -855,3 +855,18 @@ class LabelPrinterPreference(Base, TimestampMixin):
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
     printer_name: Mapped[str] = mapped_column(String(240), default='')
     dpi: Mapped[int] = mapped_column(Integer, default=203)
+
+
+class LabelMovementSetting(Base, TimestampMixin):
+    __tablename__ = 'label_movement_settings'
+    movement_type: Mapped[str] = mapped_column(String(40), primary_key=True)
+    configuration: Mapped[dict] = mapped_column(JSON, default=dict)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class LabelUserPrinter(Base, TimestampMixin):
+    __tablename__ = 'label_user_printers'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    movement_type: Mapped[str] = mapped_column(String(40), primary_key=True)
+    printer_name: Mapped[str] = mapped_column(String(240), default='')
+    dpi: Mapped[int] = mapped_column(Integer, default=203)

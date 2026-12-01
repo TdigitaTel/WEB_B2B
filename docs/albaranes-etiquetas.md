@@ -1,35 +1,51 @@
 # Albaranes y etiquetas de operadores
 
-La opción «Albaranes y etiquetas» usa `fetch_customer_delivery_notes`, la misma consulta EXIT utilizada por los clientes. En la implementación actual la fuente es `dbo.AlbaranVentaCabecera` y `dbo.AlbaranVentaLineas`, no una vista nueva. Las relaciones mantienen empresa, ejercicio, serie y número. La fecha del pedido se consulta por su llave completa en `PedidoVentaCabecera`. Los datos del cliente son los conservados en la cabecera del albarán; se descubren las columnas opcionales existentes. Si no hay nombre disponible, se muestra el código del cliente.
+La opción «Albaranes y etiquetas» usa `fetch_customer_delivery_notes`, la misma consulta EXIT utilizada por clientes: `dbo.AlbaranVentaCabecera` y `dbo.AlbaranVentaLineas`. Las relaciones incluyen empresa, ejercicio, serie y número. La fecha del pedido se consulta por la llave completa en `PedidoVentaCabecera`. `CodigoAlternativo2` de la línea es la referencia de proveedor.
 
-## Acceso
+## Acceso y consulta
 
-Se añade el permiso `labels` («Albaranes y etiquetas») en Accesos de usuarios. Los administradores lo tienen habilitado. Los operadores con un acceso configurado deben tenerlo marcado. Se aplican las delegaciones asignadas, la sede propia y, si está concedido, «Operar en todas las delegaciones». El filtro y la generación PDF vuelven a validar el alcance contra EXIT; no se confía en las delegaciones ni el detalle enviados por el navegador. Los permisos se evalúan por empresa y delegación de la cabecera del albarán. La delegación de despacho de cada línea procede de la consulta de albaranes ya existente, con su almacén y la delegación de cabecera como referencia de respaldo.
+El permiso `labels` habilita «Albaranes y etiquetas». Los administradores lo tienen; los operadores con acceso configurado deben tenerlo marcado. Se aplican las delegaciones asignadas, la sede propia y el permiso «Operar en todas las delegaciones». Tanto el listado como el detalle y la generación vuelven a aplicar el alcance por empresa/delegación de cabecera en el servidor. «Empresa 1» no se muestra en el listado; la empresa se conserva internamente como parte de la identidad del documento.
 
-Los listados no contienen precios. Se filtra por número solo o año/serie/número, fechas inclusivas y delegación autorizada. El listado inicial cubre los últimos 30 días y pagina de 25 en 25; no hay un truncamiento silencioso a los primeros 1.000 documentos. El orden incluye empresa para estabilizar la paginación entre empresas con números coincidentes.
+Filtros por número (o año/serie/número), fechas inclusivas y delegaciones autorizadas. Página de 25 documentos, sin truncamiento a los primeros 1.000. El listado inicial cubre 30 días. «Ver albarán» abre el detalle compartido con la pantalla del cliente: delegación, cantidades, precios, descuentos, importes, totales y factura vinculada según los permisos. Ambos usan `DocumentDetail` y `MaterialThumbnail`, evitando dos variantes de la presentación de líneas. El enlace al PDF comercial y la navegación a factura siguen siendo acciones de la pantalla de cliente, que dispone de sus rutas comerciales autorizadas.
 
-## Impresión
+El detalle de operador solo vuelve a consultar un documento autorizado. Los precios se protegen en el servidor y en la presentación. Las miniaturas en pantalla reutilizan la preferencia del usuario `show_delivery_note_images`; se pueden activar en el listado de albaranes. Son independientes de las imágenes impresas. No hay un desplegable de materiales con copias por línea.
 
-- Tamaño único inicial: 101,6 × 76,2 mm (4 × 3 pulgadas).
-- Se pueden marcar detalle, packing o ambos, y seleccionar hasta 20 albaranes por envío.
-- Una etiqueta por línea inicialmente. Las copias se pueden cambiar entre 0 y 100 por línea. Cambiar las copias repite la etiqueta con la cantidad original del albarán: no divide ni modifica la cantidad de mercancía.
-- El detalle separa la cabecera Bermúdez Ulloa y la delegación de despacho del cliente, situado al pie. Contiene código real, referencia de proveedor tomada de `AlbaranVentaLineas.CodigoAlternativo2`, descripción, cantidad, miniatura si está disponible, código de barras del material y código de barras del albarán. Los textos bajo los códigos de barras van centrados. No se imprimen números de serie del producto.
-- El packing incluye cliente, NIF (o «No informado»), delegación de despacho explícita, referencias y códigos de barras de pedido y albarán centrados, sus fechas y materiales con cantidades. No imprime la dirección del cliente. Cada continuación repite la cabecera. Actualmente se imprimen tres líneas de material por etiqueta para conservar legibilidad.
-- Para cada albarán, primero se generan todas sus etiquetas de material y después todas sus etiquetas de packing. Un lote con varios albaranes mantiene agrupados los documentos.
-- Límite de 500 etiquetas por generación. El servidor vuelve a consultar el documento y rechaza líneas que hayan desaparecido.
-- PDF con fuentes incrustadas y códigos Code 128 vectoriales. Barras de tres puntos a 203 dpi cuando caben, y dos puntos en identificadores más largos. Si no cabe un código legible, se devuelve un error; no se recorta el identificador.
-- Código de barras de documento: `A{empresa}/{año}/{serie}/{número}`. Pedido: `P{empresa}/{año}/{serie}/{número}`. El material codifica su SKU. Son identificadores internos, no SSCC/GS1. Una copia no representa un bulto único.
+## Parámetros generales por movimiento
 
-Las miniaturas siguen `PRODUCT_IMAGE_SOURCE`: imagen validada del catálogo local o consulta EXIT como respaldo según la configuración. Una imagen ausente o no decodificable no bloquea el documento: se indica «Sin miniatura».
+En **Parámetros → Etiquetas por movimiento**, con el permiso `settings`, se guardan los valores generales de:
 
-## Impresoras
+- Pedidos de venta (`SALE_ORDER`).
+- Pedidos de intercambio (`INTERCHANGE_ORDER`).
+- Albaranes de venta (`SALE_DELIVERY`).
+- Pedidos de compra (`PURCHASE_ORDER`).
+- Albaranes de compra (`PURCHASE_DELIVERY`).
 
-Cada usuario guarda su nombre de impresora y resolución (203, 300 o 600 dpi) en la tabla nueva `label_printer_preferences`, creada por el bootstrap habitual. No se aceptan identificadores de otros usuarios para cambiar estas preferencias.
+Solo está implementada la impresión de albaranes de venta. En los demás tipos se pueden preparar parámetros; la interfaz avisa de que aún no tienen impresión.
 
-La impresión directa requiere instalar y abrir [QZ Tray](https://qz.io/download/) en el ordenador del usuario. La web lista las impresoras instaladas en ese equipo, incluidas las impresoras de red que Windows tenga configuradas; no explora libremente toda la red. Se usa el controlador ZDesigner configurado en Windows, PDF a 4 × 3 pulgadas, sin ajuste de escala y con la densidad elegida. La aplicación confirma que el trabajo se ha enviado a la cola, no que la etiqueta haya salido físicamente.
+Cada movimiento configura tamaño de etiqueta (101,6 × 76,2 mm o 101,6 × 152,4 mm), impresora general, resolución 203/300/600 dpi, copias por documento (1 por defecto, máximo 20) y presencia de miniaturas en etiquetas. No existe una configuración universal de copias para todos los movimientos: cada uno tiene sus propios valores generales.
 
-QZ Tray puede pedir autorización para conectar e imprimir. Esta primera versión no incorpora certificados de impresión silenciosa ni claves de firma. No se desactiva la seguridad del conector. El PDF también se puede descargar e imprimir manualmente al 100 %.
+Las copias se aplican de manera uniforme a todas las etiquetas de material y a todas las páginas del packing. Por ejemplo: 4 materiales y 2 etiquetas de packing con 2 copias generan 12 etiquetas. No se divide ni modifica la cantidad de mercancía. La API toma copias, tamaño e imágenes de los parámetros guardados; no admite copias por línea enviadas por el navegador. Los cambios generales llevan versión para evitar sobrescribir cambios concurrentes.
 
-## Despliegue y validación
+## Impresoras por usuario
 
-Reconstruir backend y frontend y ejecutar el bootstrap habitual para crear la tabla de preferencias. No se modifican datos en EXIT. Habilitar el permiso en las cuentas de operador correspondientes, instalar QZ Tray en cada puesto y guardar su impresora. La impresión física y lectura con escáner deben comprobarse en la ZT410 del puesto; las pruebas automatizadas no sustituyen esa comprobación.
+En «Mi impresora» el usuario puede heredar la impresora general del movimiento o seleccionar una propia. La resolución se hereda de la configuración general cuando no hay una impresora personal. El tamaño, copias e imágenes siempre son generales. La API admite preferencias de impresora separadas por usuario y tipo de movimiento; la pantalla actual permite editar las de albaranes de venta.
+
+Se conservan las impresoras personales anteriores guardadas en `label_printer_preferences`: se usan como respaldo para albaranes de venta hasta que el usuario guarde una preferencia por movimiento. Guardar una impresora vacía selecciona explícitamente la general y no reactiva después la preferencia antigua.
+
+La impresión directa requiere [QZ Tray](https://qz.io/download/) instalado y abierto en el ordenador del usuario. Lista impresoras instaladas en ese equipo, incluidas las impresoras de red añadidas por IP en Windows. No explora automáticamente todos los dispositivos de la red. Cada puesto debe tener instalado su controlador y configurada la impresora correspondiente.
+
+QZ envía el PDF con el tamaño real capturado al generar la vista previa, sin escalado, usando el controlador instalado y su resolución configurada. Puede pedir autorización para conectar e imprimir: esta versión no añade certificados ni firmas para impresión silenciosa ni desactiva la seguridad. La confirmación indica envío a la cola, no salida física. El PDF puede descargarse e imprimirse al 100 %.
+
+## Etiquetas
+
+Primero salen todas las etiquetas de material del albarán y después sus packings. Un lote conserva agrupados los documentos. Hasta 20 albaranes y 500 etiquetas por generación, incluidas todas las copias. Ambos tamaños mantienen fuentes y barras sin estirarlas; el formato alto distribuye verticalmente los campos. El packing continúa en etiquetas de tres materiales, repitiendo cabecera y referencias.
+
+Detalle individual: Bermúdez Ulloa y delegación de despacho arriba; código y referencia de proveedor, descripción, cantidad y miniatura opcional; cliente al pie. No se imprime número de serie de producto. Packing: cliente, NIF (o «No informado»), delegación, pedido y albarán con sus fechas, materiales y cantidades. Sin dirección del cliente. Los números bajo códigos de barras van centrados.
+
+PDF con fuentes incrustadas y Code 128 vectorial. Identificador de albarán `A{empresa}/{año}/{serie}/{número}`; pedido `P{empresa}/{año}/{serie}/{número}`; material: SKU. Identificadores internos, no SSCC/GS1 ni bulto único. Una copia repite la etiqueta. Se rechazan identificadores que no quepan en un código legible.
+
+Si la miniatura impresa está activada se aplica `PRODUCT_IMAGE_SOURCE` (catálogo local o EXIT según configuración). Si falta se indica «Sin miniatura». Si la miniatura está desactivada, no se consulta ni se imprime la imagen o ese mensaje y la descripción aprovecha todo el ancho.
+
+## Despliegue
+
+Reconstruir backend/frontend y ejecutar el bootstrap habitual, que crea `label_movement_settings` y `label_user_printers`. La tabla antigua de impresoras se conserva. No se escriben datos en EXIT. Habilitar permisos, configurar parámetros generales y verificar impresión/lectura en la Zebra física del puesto. Las pruebas automatizadas no sustituyen esa comprobación.

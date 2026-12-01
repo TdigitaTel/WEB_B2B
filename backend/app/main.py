@@ -102,6 +102,8 @@ from .delegation_warehouses import router as delegation_warehouses_router
 app.include_router(delegation_warehouses_router)
 from .delivery_labels import router as delivery_labels_router
 app.include_router(delivery_labels_router)
+from .label_settings import router as label_settings_router
+app.include_router(label_settings_router)
 logger = logging.getLogger(__name__)
 
 @lru_cache(maxsize=2000)
@@ -621,7 +623,7 @@ def update_pickup_settings(data: PickupSettingsIn, user: User = Depends(require_
 
 def authorize_material_visual(user: User, db: Session):
     if user.role in {"OPERADOR_TIENDA", "ADMIN"}:
-        if not permissions_for(user, db).get("orders"):
+        if not any(permissions_for(user, db).get(module) for module in ("orders","labels")):
             raise HTTPException(403, "No tienes permiso para consultar imágenes de pedidos")
         return
     customer_for(user, db)
