@@ -71,10 +71,12 @@ def staff(monkeypatch):
     app.dependency_overrides[current_user]=identity
     yield TestClient(app),uid
     app.dependency_overrides.pop(current_user,None)
-    from app.models import LabelPrinterPreference, AuditEvent
+    from app.models import LabelPrinterPreference, LabelUserPrinter, AuthSession, AuditEvent
     from sqlalchemy import delete
     with SessionLocal() as db:
+        db.execute(delete(LabelUserPrinter).where(LabelUserPrinter.user_id==uid))
         db.execute(delete(LabelPrinterPreference).where(LabelPrinterPreference.user_id==uid))
+        db.execute(delete(AuthSession).where(AuthSession.user_id==uid))
         db.execute(delete(AuditEvent).where(AuditEvent.user_id==uid))
         db.execute(delete(OperatorAccess).where(OperatorAccess.user_id==uid))
         db.execute(delete(User).where(User.id==uid));db.commit()
@@ -97,7 +99,7 @@ def test_listing_and_print_are_scoped_and_prices_not_exposed(staff,monkeypatch):
     assert 'total' not in body['items'][0] and 'unit_price' not in body['items'][0]['items'][0]
     assert body['items'][0]['items'][0]['supplier_reference']=='PROV-03283'
     assert client.get('/api/v1/store/delivery-labels?delegation=2:00').status_code==403
-    payload={'documents':[{'company':1,'year':2026,'series':'AL','number':123,'detail':True,'packing':True,'quantities':{'1':2,'2':0}}]}
+    payload={'documents':[{'company':1,'year':2026,'series':'AL','number':123,'detail':True,'packing':True}]}
     response=client.post('/api/v1/store/delivery-labels/pdf',json=payload)
     assert response.status_code==200,response.text
     assert response.headers['x-label-count']=='6'  # 4 details + 2 packing sheets
@@ -107,7 +109,7 @@ def test_listing_and_print_are_scoped_and_prices_not_exposed(staff,monkeypatch):
     payload['documents'][0]['company']=2
     assert client.post('/api/v1/store/delivery-labels/pdf',json=payload).status_code==404
     payload['documents'][0]['company']=1;payload['documents'][0]['quantities']={'999':1}
-    assert client.post('/api/v1/store/delivery-labels/pdf',json=payload).status_code==409
+    assert client.post('/api/v1/store/delivery-labels/pdf',json=payload).status_code==422
     assert client.get('/api/v1/store/delivery-labels?date_from=2026-11-27&date_to=2026-01-01').status_code==422
 
 
@@ -116,9 +118,9 @@ def test_preferences_are_user_private(staff):
     assert client.put('/api/v1/store/delivery-labels/preferences',json={'printer_name':'Zebra local','dpi':203}).status_code==200
     assert client.get('/api/v1/store/delivery-labels/preferences').json()['printer_name']=='Zebra local'
     assert client.put('/api/v1/store/delivery-labels/preferences',json={'printer_name':'test','dpi':72}).status_code==422
-    from app.models import LabelPrinterPreference
+    from app.models import LabelUserPrinter
     with SessionLocal() as db:
-        assert db.get(LabelPrinterPreference,uid).printer_name=='Zebra local'
+        assert db.get(LabelUserPrinter,(uid,'SALE_DELIVERY')).printer_name=='Zebra local'
 
 
 def test_module_denied_on_every_endpoint(monkeypatch):
@@ -133,6 +135,8 @@ def test_module_denied_on_every_endpoint(monkeypatch):
         assert client.get('/api/v1/store/delivery-labels'+path).status_code==403
     assert client.post('/api/v1/store/delivery-labels/pdf',json={'documents':[]}).status_code==403
     assert client.put('/api/v1/store/delivery-labels/preferences',json={}).status_code==403
+    assert client.get('/api/v1/store/label-settings').status_code==403
+    assert client.put('/api/v1/store/label-settings/SALE_DELIVERY',json={}).status_code==403
 
 
 def test_pdf_modes_copies_and_packing_continuations():
@@ -222,3 +226,107 @@ def test_supplier_reference_is_read_from_delivery_line(monkeypatch):
     result=erp_db.fetch_customer_delivery_notes('CLI1')
     assert 'l.CodigoAlternativo2' in statements[1]
     assert result[0]['items'][0]['supplier_reference']=='PROV-03283'
+
+
+@pytest.fixture
+def general_settings():
+    from app.models import LabelMovementSetting
+    from sqlalchemy import delete
+    with SessionLocal() as db:
+        db.execute(delete(LabelMovementSetting));db.commit()
+    yield
+    with SessionLocal() as db:
+        db.execute(delete(LabelMovementSetting));db.commit()
+
+
+def test_general_copies_size_images_and_future_movements(staff,general_settings,monkeypatch):
+    client,uid=staff
+    monkeypatch.setattr(module,'fetch_customer_delivery_notes',lambda *a,**kw:[note()])
+    image_queries=[]
+    monkeypatch.setattr(module,'fetch_product_image',lambda sku:image_queries.append(sku))
+    rows=client.get('/api/v1/store/label-settings').json()['items']
+    assert len(rows)==5 and all(row['copies']==1 for row in rows)
+    assert [row['movement'] for row in rows if row['implemented']]==['SALE_DELIVERY']
+    settings={'printer_name':'General Zebra','dpi':300,'label_size':'101.6x152.4','copies':2,'show_images':False,'version':0}
+    response=client.put('/api/v1/store/label-settings/SALE_DELIVERY',json=settings)
+    assert response.status_code==200,response.text
+    assert client.put('/api/v1/store/label-settings/SALE_DELIVERY',json=settings).status_code==409
+    pref=client.get('/api/v1/store/delivery-labels/preferences').json()
+    assert pref['copies']==2 and pref['height_mm']==152.4 and pref['use_default_printer']
+    assert pref['printer_name']=='General Zebra' and pref['dpi']==300
+    response=client.post('/api/v1/store/delivery-labels/pdf',json={'documents':[{'company':1,'year':2026,'series':'AL','number':123}]})
+    assert response.status_code==200,response.text
+    assert response.headers['x-label-count']=='12'
+    assert image_queries==[]
+    assert response.headers['x-label-height']=='152.4'
+    assert len(re.findall(rb'/Type /Page\b',response.content))==12
+    assert client.put('/api/v1/store/delivery-labels/preferences',json={'copies':99}).status_code==422
+    assert client.put('/api/v1/store/label-settings/PURCHASE_ORDER',json={**settings,'copies':3,'version':0}).status_code==200
+    assert client.get('/api/v1/store/delivery-labels/preferences').json()['copies']==2
+    assert client.put('/api/v1/store/label-settings/SALE_DELIVERY',json={**settings,'copies':0,'version':1}).status_code==422
+
+
+def test_user_printer_override_and_legacy_migration(staff,general_settings):
+    from app.models import LabelPrinterPreference,LabelUserPrinter
+    from app.label_settings import user_config
+    client,uid=staff
+    with SessionLocal() as db:
+        db.add(LabelPrinterPreference(user_id=uid,printer_name='Legacy Zebra',dpi=203));db.commit()
+    pref=client.get('/api/v1/store/delivery-labels/preferences').json()
+    assert pref['printer_name']=='Legacy Zebra' and not pref['use_default_printer']
+    payload={'printer_name':'General','dpi':300,'label_size':'101.6x76.2','copies':1,'show_images':True,'version':0}
+    client.put('/api/v1/store/label-settings/SALE_DELIVERY',json=payload)
+    pref=client.put('/api/v1/store/delivery-labels/preferences',json={'printer_name':''}).json()
+    assert pref['printer_name']=='General' and pref['dpi']==300 and pref['use_default_printer']
+    client.put('/api/v1/store/delivery-labels/preferences',json={'printer_name':'Personal','dpi':203})
+    client.put('/api/v1/store/delivery-labels/preferences',json={'movement':'PURCHASE_ORDER','printer_name':'Compras','dpi':300})
+    assert client.get('/api/v1/store/delivery-labels/preferences').json()['printer_name']=='Personal'
+    assert client.get('/api/v1/store/delivery-labels/preferences?movement=PURCHASE_ORDER').json()['printer_name']=='Compras'
+    pref=client.put('/api/v1/store/delivery-labels/preferences',json={'show_document_images':True}).json()
+    assert pref['show_document_images'] and pref['printer_name']=='Personal'
+    with SessionLocal() as db:
+        assert db.get(User,uid).show_delivery_note_images
+        other=db.scalar(select(User).where(User.id!=uid))
+        assert user_config(db,other)['printer_name']=='General'
+
+
+def test_full_document_uses_scope_and_price_permissions(staff,monkeypatch):
+    client,uid=staff
+    calls=[]
+    def fetch(*a,**kw):
+        calls.append(kw)
+        return [] if kw['document_key'][0]==2 else [note()]
+    monkeypatch.setattr(module,'fetch_customer_delivery_notes',fetch)
+    path='/api/v1/store/delivery-labels/document?company=1&year=2026&series=AL&number=123'
+    response=client.get(path)
+    assert response.status_code==200,response.text
+    assert response.json()['document']['items'][0]['unit_price']==12
+    assert calls[-1]['delegation_keys']==[(1,'00'),(1,'02')]
+    assert client.get(path.replace('company=1','company=2')).status_code==404
+    with SessionLocal() as db:
+        user=db.get(User,uid);user.can_view_prices=False;db.commit()
+    response=client.get(path)
+    assert response.json()['can_view_prices'] is False
+    assert response.json()['document']['items'][0]['unit_price'] is None
+
+
+def test_pdf_images_disabled_and_configured_page_size():
+    from io import BytesIO
+    from PIL import Image
+    image=BytesIO();Image.new('RGB',(16,16),'white').save(image,format='PNG')
+    n=note();n['items']=n['items'][:1]
+    pdf=generate_pdf([(n,True,False,{})],{n['items'][0]['sku']:image.getvalue()},height_mm=152.4,show_images=False)
+    assert b'/Subtype /Image' not in pdf
+    assert re.search(rb'/MediaBox\s*\[\s*0\s+0\s+288\s+432\s*\]',pdf)
+
+
+
+def test_label_operator_cannot_change_general_settings_but_can_view_images(staff):
+    from app.auth import current_user
+    app.dependency_overrides.pop(current_user,None)
+    client=TestClient(app)
+    assert client.post('/api/v1/auth/login',json={'email':'labelstaff@test.local','password':'test1234'}).status_code==200
+    assert client.get('/api/v1/store/delivery-labels/preferences').status_code==200
+    assert client.get('/api/v1/store/label-settings').status_code==403
+    assert client.put('/api/v1/store/label-settings/SALE_DELIVERY',json={}).status_code==403
+    assert client.get('/api/v1/products/by-sku/MISSING-LABEL-IMAGE/visual').status_code==200
