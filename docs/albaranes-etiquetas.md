@@ -38,9 +38,11 @@ Se retira la dependencia de QZ Tray y sus controles de búsqueda e impresión. L
 
 ## Etiquetas
 
-Primero salen todas las etiquetas de material del albarán y después sus packings. Un lote conserva agrupados los documentos. Hasta 20 albaranes y 500 etiquetas por generación, incluidas todas las copias. Ambos tamaños mantienen fuentes y barras sin estirarlas; el formato alto distribuye verticalmente los campos. El packing continúa en etiquetas de tres materiales, repitiendo cabecera y referencias.
+Primero salen todas las etiquetas de material del albarán y después sus packings. Un lote conserva agrupados los documentos. Hasta 20 albaranes y 500 etiquetas por generación, incluidas todas las copias. Ambos tamaños mantienen fuentes y barras sin estirarlas; el formato alto distribuye verticalmente los campos. El packing continúa en etiquetas de dos materiales, con código y cantidad destacados y descripción en hasta dos líneas, repitiendo cabecera y referencias.
 
 Detalle individual: Bermúdez Ulloa y delegación de despacho arriba; código y referencia de proveedor, descripción, cantidad y miniatura opcional; cliente al pie. No se imprime número de serie de producto. Packing: cliente, NIF (o «No informado»), delegación, pedido y albarán con sus fechas, materiales y cantidades. Sin dirección del cliente. Los números bajo códigos de barras van centrados.
+
+La cabecera es compacta para dar prioridad al material. La etiqueta individual amplía código, descripción, cantidad e imagen. Las imágenes conservan los píxeles de origen, corrigen la orientación y recortan márgenes blancos; no se inventa detalle de originales de baja resolución.
 
 PDF con fuentes incrustadas y Code 128 vectorial. Identificador de albarán `A{empresa}/{año}/{serie}/{número}`; pedido `P{empresa}/{año}/{serie}/{número}`; material: SKU. Identificadores internos, no SSCC/GS1 ni bulto único. Una copia repite la etiqueta. Se rechazan identificadores que no quepan en un código legible.
 
