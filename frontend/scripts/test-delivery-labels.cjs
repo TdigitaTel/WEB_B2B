@@ -8,7 +8,7 @@ for(const ext of ['.ts','.tsx'])require.extensions[ext]=(m,f)=>m._compile(ts.tra
 require.extensions['.css']=m=>m.exports={};
 URL.createObjectURL=()=> 'blob:preview';URL.revokeObjectURL=()=>{};
 const React=require('react'),{createRoot}=require('react-dom/client'),View=require('../app/DeliveryLabels.tsx').default,Settings=require('../app/LabelSettings.tsx').default;
-const root=createRoot(document.getElementById('root')),calls=[];
+const root=createRoot(document.getElementById('root')),calls=[];let incompleteListing=true;
 const item={line:7,sku:'03283',description:'TE LATÓN',supplier_reference:'PROV-03283',quantity:10,unit:'PZ',dispatch_delegation:'Almeiras',unit_price:12,discount_pct:5,net_amount:114,total:137.94};
 const note={id:'1:2026~AL~10',number:'2026-AL-10',company_code:1,year:2026,series:'AL',document_number:'10',created_at:'2026-11-27',order_number:'2026~PV~20',order_date:'2026-11-26',customer_code:'CLI',customer_name:'Cliente',store_code:'00',store_name:'Almeiras',items:[item]};
 let prefs={movement:'SALE_DELIVERY',name:'Albaranes de venta',implemented:true,version:0,printer_name:'Zebra usuario',default_printer_name:'Zebra general',default_dpi:300,use_default_printer:false,dpi:203,label_size:'101.6x76.2',copies:1,show_images:true,width_mm:101.6,height_mm:76.2,show_document_images:false};
@@ -18,7 +18,14 @@ global.fetch=async(url,options={})=>{calls.push([String(url),options]);if(String
 const button=text=>[...document.querySelectorAll('button')].find(b=>b.textContent.startsWith(text));
 const setInput=(el,value)=>{Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}))};
 (async()=>{
+ const originalFetch=global.fetch;
+ global.fetch=async(url,options)=>incompleteListing&&String(url).includes('/delivery-labels?')?new Response(JSON.stringify({items:[],page:1,has_more:false})):originalFetch(url,options);
  await React.act(async()=>root.render(React.createElement(View)));
+ assert.match(document.body.textContent,/respuesta está incompleta/,'Malformed listing displays a recoverable error instead of crashing');
+ assert.equal(document.querySelectorAll('tbody tr').length,0);
+ incompleteListing=false;
+ await React.act(async()=>button('Buscar').click());
+ assert.doesNotMatch(document.body.textContent,/respuesta está incompleta/,'Searching again recovers after a malformed response');
  assert.match(document.body.textContent,/Zebra usuario/);assert.doesNotMatch(document.body.textContent,/Empresa 1/);
  assert.equal(document.querySelectorAll('form select option').length,2);
  assert.equal(document.querySelector('input[type=number]'),null,'No per-line copies editor');

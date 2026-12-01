@@ -11,7 +11,7 @@ require.extensions['.css']=m=>m.exports={};
 const React=require('react'),{createRoot}=require('react-dom/client'),App=require('../app/page.tsx').default;
 let allowed=true;const calls=[];
 global.fetch=async(url,options={})=>{url=String(url);calls.push(url);let data=[];
- if(url.endsWith('/account'))data={user:{id:'operator',name:'Operador',email:'operator@example.test',role:'OPERADOR_TIENDA',must_change_password:false,idle_timeout_seconds:900,operator_permissions:{orders:false,replenishment:false,settings:false,customers:false,categories:allowed,users:false}},customer:{trade_name:'Cliente',legal_name:'Cliente'}};
+ if(url.endsWith('/account'))data={user:{id:'operator',name:'Operador',email:'operator@example.test',role:'OPERADOR_TIENDA',must_change_password:false,idle_timeout_seconds:900,operator_permissions:{orders:false,labels:false,replenishment:false,settings:false,customers:false,categories:allowed,users:false}},customer:{trade_name:'Cliente',legal_name:'Cliente'}};
  else if(url.includes('/catalog-categories/manual/tree'))data={areas:[],families:[],subfamilies:[],product_types:[]};
  else if(url.includes('/catalog-categories/manual/materials'))data={items:[],total:0,page:1,page_size:50};
  else if(url.endsWith('/cart'))data={items:[],line_count:0,subtotal:0,tax_total:0,total:0,store:null};
@@ -22,6 +22,7 @@ const button=text=>[...document.querySelectorAll('button')].find(b=>b.textConten
 let root=createRoot(document.getElementById('root'));
 (async()=>{
  await React.act(async()=>root.render(React.createElement(App)));
+ assert.ok(!calls.some(url=>url.includes('/delivery-labels')),'A categories-only operator does not load labels');
  for(const nav of document.querySelectorAll('.desktop-nav,.mobile-nav')){
   assert.equal([...nav.querySelectorAll('button')].filter(b=>b.textContent==='Categorías').length,1);
   assert.ok(!nav.textContent.includes('Carga de categorías'));
