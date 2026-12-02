@@ -76,16 +76,17 @@ def test_manual_groups_pdf_copies_and_archive(staff):
     assert client.put('/api/v1/store/label-settings/INTERCHANGE_ORDER',json={'version':0,'copies':2}).status_code==200
     assert client.put('/api/v1/store/label-settings/INTERCHANGE_ORDER',json={'version':1,'label_size':'101.6x152.4'}).status_code==422
     response=client.post('/api/v1/store/interchange-labels/prepare',json=body());assert response.status_code==200,response.text
-    jobs=response.json()['items'];assert {j['zone'] for j in jobs}=={'SGA','KARDEX'}
-    assert all(j['label_count']==2 for j in jobs)
+    jobs=response.json()['items'];assert len(jobs)==1
+    assert jobs[0]['detail'] and jobs[0]['packing']
+    assert jobs[0]['label_count']==4
     for job in jobs:
         response=client.get('/api/v1/store/interchange-labels/queue/'+job['id']+'/pdf')
         assert response.status_code==200
-        assert len(re.findall(rb'/Type /Page\b',response.content))==2
+        assert len(re.findall(rb'/Type /Page\b',response.content))==4
         assert re.search(rb'/MediaBox\s*\[\s*0\s+0\s+288\s+216\s*\]',response.content)
-    assert len(client.get('/api/v1/store/interchange-labels/queue').json()['items'])==2
-    client.post('/api/v1/store/interchange-labels/queue/'+jobs[0]['id']+'/archive')
     assert len(client.get('/api/v1/store/interchange-labels/queue').json()['items'])==1
+    client.post('/api/v1/store/interchange-labels/queue/'+jobs[0]['id']+'/archive')
+    assert len(client.get('/api/v1/store/interchange-labels/queue').json()['items'])==0
     # Archive does not claim printer success, and PDF remains available for an explicit reprint.
     assert client.get('/api/v1/store/interchange-labels/queue/'+jobs[0]['id']+'/pdf').status_code==200
 
@@ -109,7 +110,7 @@ def test_worker_preparation_only_and_idempotent_after_archive_restart(staff,monk
     monkeypatch.setattr(source,'fetch_headers',fetch)
     with SessionLocal() as db:worker.scan(db)
     jobs=client.get('/api/v1/store/interchange-labels/queue').json()['items']
-    assert len(jobs)==1 and jobs[0]['zone']=='SGA' and jobs[0]['automatic']
+    assert len(jobs)==1 and jobs[0]['detail'] and jobs[0]['packing'] and jobs[0]['automatic']
     assert calls[0]['preparation'] is True
     client.post(f"/api/v1/store/interchange-labels/queue/{jobs[0]['id']}/archive")
     with SessionLocal() as db:worker.scan(db)
@@ -132,7 +133,7 @@ def test_disabled_types_and_additional_warehouse_mapping(staff):
 
 def test_failed_pdf_is_visible_and_cannot_print(staff,monkeypatch):
     client,_=staff
-    monkeypatch.setattr(module,'generate_pdf',lambda *a:(_ for _ in ()).throw(ValueError('Código demasiado largo')))
+    monkeypatch.setattr(module,'generate_pdf',lambda *a,**kw:(_ for _ in ()).throw(ValueError('Código demasiado largo')))
     result=client.post('/api/v1/store/interchange-labels/prepare',json=body()).json()['items']
     assert result[0]['status']=='FAILED' and result[0]['error']=='Código demasiado largo'
     assert client.get(f"/api/v1/store/interchange-labels/queue/{result[0]['id']}/pdf").status_code==409
@@ -205,10 +206,71 @@ def test_pdf_all_requested_content_and_barcodes(monkeypatch):
     monkeypatch.setattr(pdf,'barcode',barcode);monkeypatch.setattr(pdf,'text',text)
     h={**header(),'origin_name':'Almeiras','destination_name':'Ferrol','prepared_at':None}
     content=pdf.generate_pdf(h,lines())
-    assert payloads==['I1/2026/1234','M1/2026/10914','03283']*2
+    assert payloads==['I1/2026/1234','M1/2026/10914','03283','I1/2026/1234','M1/2026/10914']
     assert any('Atención: Pendiente' in p for p in placed)
     assert any('Ref. proveedor: REF-123' in p for p in placed)
-    assert any('12,5' in p and '5,25' in p for p in placed)
-    assert 'SGA (ESTANTERÍA)' in placed and 'KARDEX' in placed
+    assert any('12,5' in p and '10,5' in p for p in placed)
+    assert 'PACKING DE INTERCAMBIO' in placed and 'DETALLE DE INTERCAMBIO' in placed
+    assert 'KARDEX / SGA' in placed
     assert 'Almacén origen: 00 · Destino: 02' in placed
     assert len(re.findall(rb'/Type /Page\b',content))==2
+
+
+@pytest.mark.parametrize('detail,packing,count',[(True,False,1),(False,True,1),(True,True,2)])
+def test_select_detail_packing_or_both(staff,detail,packing,count):
+    client,_=staff
+    response=client.post('/api/v1/store/interchange-labels/prepare',json={**body(),'detail':detail,'packing':packing})
+    assert response.status_code==200,response.text
+    jobs=response.json()['items'];assert len(jobs)==1
+    job=jobs[0];assert (job['detail'],job['packing'],job['label_count'])==(detail,packing,count)
+    content=client.get(f"/api/v1/store/interchange-labels/queue/{job['id']}/pdf").content
+    from pypdf import PdfReader
+    pages=PdfReader(BytesIO(content)).pages
+    assert len(pages)==count
+    text=''.join(page.extract_text() for page in pages)
+    assert ('PACKING DE INTERCAMBIO' in text)==packing
+    assert ('DETALLE DE INTERCAMBIO' in text)==detail
+    assert 'KARDEX / SGA' in text
+    assert client.post('/api/v1/store/interchange-labels/prepare',json={**body(),'detail':False,'packing':False}).status_code==422
+
+
+def test_packing_all_articles_once_with_pagination_and_totals():
+    from app.interchange_label_pdf import generate_pdf,material_items,page_count
+    from pypdf import PdfReader
+    h={**header(),'origin_name':'Almeiras','destination_name':'Ferrol'}
+    data=lines()+[{**lines()[1],'article':f'000{i:02d}','description':'Descripción de prueba'} for i in range(7)]
+    items=material_items(data)
+    assert len(items)==8 and items[0]['requested']==Decimal('12.5') and items[0]['served']==Decimal('10.5')
+    assert items[0]['zone']=='KARDEX / SGA'
+    pdf=generate_pdf(h,data,packing=True,detail=False,copies=2)
+    pages=PdfReader(BytesIO(pdf)).pages
+    assert len(pages)==page_count(data,detail=False,packing=True)*2
+    texts=[page.extract_text() for page in pages]
+    for article in [item['article'] for item in items]:assert sum(text.count(article) for text in texts)==2
+    assert all('PACKING DE INTERCAMBIO' in text and 'INTERCAMBIO 2026/1234' in text and 'MOVIMIENTO 2026/10914' in text for text in texts)
+    assert '12,5' in texts[0] and '10,5' in texts[0]
+
+
+def test_packing_only_automatic_configuration_respects_explicit_new_settings(staff):
+    client,_=staff
+    with SessionLocal() as db:
+        db.add(InterchangeLabelPolicy(company_code=1,delegation_code='00',zone='DETAIL',enabled=True,automatic=False))
+        db.add(InterchangeLabelPolicy(company_code=1,delegation_code='00',zone='PACKING',enabled=True,automatic=True))
+        db.commit()
+    with SessionLocal() as db:worker.scan(db)
+    jobs=client.get('/api/v1/store/interchange-labels/queue').json()['items']
+    assert len(jobs)==1 and jobs[0]['packing'] and not jobs[0]['detail']
+    assert jobs[0]['label_count']==1
+    with SessionLocal() as db:worker.scan(db)
+    assert len(client.get('/api/v1/store/interchange-labels/queue').json()['items'])==1
+
+
+def test_disabled_format_never_prints_even_if_requested(staff):
+    client,_=staff
+    p={'company':1,'delegation':'00','zone':'DETAIL','enabled':False,'automatic':False,'version':0}
+    assert client.put('/api/v1/store/label-settings/interchanges',json=p).status_code==200
+    response=client.post('/api/v1/store/interchange-labels/prepare',json=body())
+    assert response.status_code==200,response.text
+    job=response.json()['items'][0]
+    assert not job['detail'] and job['packing']
+    assert client.post('/api/v1/store/interchange-labels/prepare',json={**body(),'detail':True,'packing':False}).status_code==422
