@@ -14,3 +14,7 @@ services:
   replenishment-worker:
     environment:
       APP_ENV: production
+
+  interchange-label-worker:
+    environment:
+      APP_ENV: production

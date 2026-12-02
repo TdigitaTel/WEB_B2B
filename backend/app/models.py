@@ -870,3 +870,29 @@ class LabelUserPrinter(Base, TimestampMixin):
     movement_type: Mapped[str] = mapped_column(String(40), primary_key=True)
     printer_name: Mapped[str] = mapped_column(String(240), default='')
     dpi: Mapped[int] = mapped_column(Integer, default=203)
+
+
+class InterchangeLabelPolicy(Base, TimestampMixin):
+    __tablename__ = 'interchange_label_policies'
+    company_code: Mapped[int] = mapped_column(Integer, primary_key=True)
+    delegation_code: Mapped[str] = mapped_column(String(40), primary_key=True)
+    zone: Mapped[str] = mapped_column(String(10), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    automatic: Mapped[bool] = mapped_column(Boolean, default=False)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class InterchangeLabelJob(Base, TimestampMixin):
+    __tablename__ = 'interchange_label_jobs'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=public_uuid)
+    automatic_key: Mapped[str | None] = mapped_column(String(64), unique=True)
+    company_code: Mapped[int] = mapped_column(Integer, index=True)
+    warehouse_code: Mapped[str] = mapped_column(String(40))
+    delegation_code: Mapped[str] = mapped_column(String(40))
+    zone: Mapped[str] = mapped_column(String(10))
+    document: Mapped[dict] = mapped_column(JSON)
+    pdf: Mapped[bytes | None] = mapped_column(LargeBinary)
+    status: Mapped[str] = mapped_column(String(20), default='PENDING', index=True)
+    error: Mapped[str | None] = mapped_column(Text)
+    copies: Mapped[int] = mapped_column(Integer, default=1)
+    label_count: Mapped[int] = mapped_column(Integer, default=0)
