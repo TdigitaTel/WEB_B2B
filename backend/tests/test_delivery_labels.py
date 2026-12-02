@@ -276,8 +276,8 @@ def test_general_copies_size_images_and_future_movements(staff,general_settings,
     image_queries=[]
     monkeypatch.setattr(module,'fetch_product_image',lambda sku:image_queries.append(sku))
     rows=client.get('/api/v1/store/label-settings').json()['items']
-    assert len(rows)==5 and all(row['copies']==1 for row in rows)
-    assert [row['movement'] for row in rows if row['implemented']]==['SALE_DELIVERY']
+    assert len(rows)==6 and all(row['copies']==1 for row in rows)
+    assert [row['movement'] for row in rows if row['implemented']]==['SALE_DELIVERY','LOCATION']
     settings={'printer_name':'General Zebra','dpi':300,'label_size':'101.6x152.4','copies':2,'show_images':False,'version':0}
     response=client.put('/api/v1/store/label-settings/SALE_DELIVERY',json=settings)
     assert response.status_code==200,response.text

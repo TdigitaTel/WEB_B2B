@@ -13,6 +13,7 @@ MOVEMENTS = {
     'SALE_DELIVERY': 'Albaranes de venta',
     'PURCHASE_ORDER': 'Pedidos de compra',
     'PURCHASE_DELIVERY': 'Albaranes de compra',
+    'LOCATION': 'Ubicaciones de almacén',
 }
 SIZES = {'101.6x76.2': (101.6, 76.2), '101.6x152.4': (101.6, 152.4)}
 DEFAULTS = {'printer_name':'', 'dpi':203, 'label_size':'101.6x76.2', 'copies':1, 'show_images':True}
@@ -37,7 +38,7 @@ def movement_config(db, movement):
     values = {**DEFAULTS, **(row.configuration if row else {})}
     width,height = SIZES[values['label_size']]
     return {**values, 'movement':movement, 'name':MOVEMENTS[movement], 'version':row.version if row else 0,
-            'width_mm':width, 'height_mm':height, 'implemented':movement=='SALE_DELIVERY'}
+            'width_mm':width, 'height_mm':height, 'implemented':movement in {'SALE_DELIVERY','LOCATION'}}
 
 
 def user_config(db, user, movement='SALE_DELIVERY'):

@@ -42,7 +42,8 @@
     "test:order-email-history": "node scripts/test-order-email-history.cjs",
     "test:home-banner": "node scripts/test-home-banner.cjs",
     "test:incidents": "node scripts/test-incidents.cjs && node scripts/test-incident-configured-fields.cjs",
-    "test:delivery-labels": "node scripts/test-delivery-labels.cjs"
+    "test:delivery-labels": "node scripts/test-delivery-labels.cjs",
+    "test:location-labels": "node scripts/test-location-labels.cjs"
   },
   "dependencies": {
     "jsqr": "^1.4.0",
