@@ -240,3 +240,39 @@ def test_old_delegation_configuration_does_not_restrict_printing(staff,detail,pa
     job=response.json()['items'][0]
     assert (job['detail'],job['packing'])==(detail,packing)
     assert not job['automatic']
+
+
+@pytest.mark.parametrize('count,expected_pages',[(5,1),(6,2),(10,2),(11,3)])
+def test_compact_packing_fits_five_materials_and_keeps_header(count,expected_pages):
+    from app.interchange_label_pdf import generate_pdf,page_count
+    from pypdf import PdfReader
+    data=[{**lines()[1],'article':f'990{i:02d}',
+           'description':'ENLACE TUERCA LOCA PPR EGB 32-1 PULGADA',
+           'supplier_reference':'PPR.ETL321'} for i in range(count)]
+    h={**header(),'origin_name':'Almeiras','destination_name':'Ferrol',
+       'requested_at':'2026-12-01T10:12:34','prepared_at':'2026-12-02T11:23:45',
+       'user_code':'NROJAS','user_name':'Néstor Rojas'}
+    pages=PdfReader(BytesIO(generate_pdf(h,data,detail=False))).pages
+    assert len(pages)==expected_pages==page_count(data,detail=False)
+    for page in pages:
+        assert float(page.mediabox.width)==pytest.approx(101.6*72/25.4,abs=.001)
+        assert float(page.mediabox.height)==pytest.approx(76.2*72/25.4,abs=.001)
+        content=page.extract_text()
+        assert 'Origen: Almeiras (alm. 00) · Destino: Ferrol (alm. 02)' in content
+        assert 'Solicitud: 01/12/2026 · Atención: 02/12/2026 · Usuario: NROJAS Néstor Rojas' in content
+        assert '10:12' not in content and '11:23' not in content
+    combined=''.join(page.extract_text() for page in pages)
+    for item in data:assert combined.count(item['article'])==1
+    assert combined.count('PPR.ETL321')==count
+
+
+def test_compact_packing_wraps_long_descriptions_without_losing_text():
+    from app.interchange_label_pdf import generate_pdf,packing_pages,material_items
+    from pypdf import PdfReader
+    description='ENLACE PARA TUBERÍA CON ACCESORIOS DE INSTALACIÓN Y SOPORTES DE FIJACIÓN PARA EQUIPOS DE CALEFACCIÓN'
+    data=[{**lines()[1],'article':f'880{i:02d}','description':description} for i in range(5)]
+    rows=packing_pages(material_items(data))
+    assert len(rows)>1 and all(sum(row[3] for row in page)<=36.001 for page in rows)
+    content=''.join(page.extract_text() for page in PdfReader(BytesIO(generate_pdf({**header(),'origin_name':'Almeiras','destination_name':'Ferrol'},data,detail=False))).pages)
+    assert content.count('CALEFACCIÓN')==5
+    for item in data:assert content.count(item['article'])==1
