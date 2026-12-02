@@ -83,6 +83,14 @@ const setInput=(el,value)=>{Object.getOwnPropertyDescriptor(dom.window.HTMLInput
  const call=calls.find(([url,options])=>url.endsWith('/label-settings/SALE_DELIVERY')&&options.method==='PUT');
  assert.equal(JSON.parse(call[1].body).copies,2);assert.equal(JSON.parse(call[1].body).show_images,false);
  assert.equal(JSON.parse(call[1].body).show_document_images,undefined,'Screen images are independent');
+ const movement=document.querySelector('[aria-label="Tipo de movimiento para etiquetas"]');
+ await React.act(async()=>{movement.value='INTERCHANGE_ORDER';movement.dispatchEvent(new Event('change',{bubbles:true}))});
+ const interchangeImage=document.querySelector('[aria-label="Mostrar miniatura en las etiquetas"]');
+ assert.ok(interchangeImage);assert.equal(interchangeImage.checked,true);
+ await React.act(async()=>interchangeImage.click());
+ await React.act(async()=>button('Guardar parámetros de etiquetas').click());
+ const interchangeCall=calls.find(([url,options])=>url.endsWith('/label-settings/INTERCHANGE_ORDER')&&options.method==='PUT');
+ assert.equal(JSON.parse(interchangeCall[1].body).show_images,false);
  const Common=require('../app/DocumentDetail.tsx').default;
  await React.act(async()=>root.render(React.createElement(Common,{row:note,showImages:true,canViewPrices:false,canViewInvoices:false})));
  assert.doesNotMatch(document.body.textContent,/€/);assert.equal(document.querySelectorAll('.material-thumbnail').length,1);
