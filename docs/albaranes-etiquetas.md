@@ -19,8 +19,9 @@ En **Parámetros → Etiquetas por movimiento**, con el permiso `settings`, se g
 - Albaranes de venta (`SALE_DELIVERY`).
 - Pedidos de compra (`PURCHASE_ORDER`).
 - Albaranes de compra (`PURCHASE_DELIVERY`).
+- Ubicaciones de almacén (`LOCATION`).
 
-Solo está implementada la impresión de albaranes de venta. En los demás tipos se pueden preparar parámetros; la interfaz avisa de que aún no tienen impresión.
+Está implementada la impresión de albaranes de venta y de ubicaciones. En los demás tipos se pueden preparar parámetros; la interfaz avisa de que aún no tienen impresión.
 
 Cada movimiento configura tamaño de etiqueta (101,6 × 76,2 mm o 101,6 × 152,4 mm), copias por documento (1 por defecto, máximo 20) y presencia de miniaturas en etiquetas. La impresora y la resolución se seleccionan en el diálogo del navegador o del controlador, no en la web. No existe una configuración universal de copias para todos los movimientos: cada uno tiene sus propios valores generales.
 
