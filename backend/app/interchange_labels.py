@@ -4,7 +4,7 @@ import json
 import logging
 from typing import Literal
 from fastapi import APIRouter,Depends,HTTPException,Query,Response
-from pydantic import BaseModel,ConfigDict,Field
+from pydantic import BaseModel,ConfigDict,Field,model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from .auth import require_roles,audit
@@ -15,7 +15,7 @@ from .location_labels import allowed_warehouses,require_warehouse
 from .operator_permissions import delegation_scope
 from .label_settings import movement_config
 from . import interchange_label_source as source
-from .interchange_label_pdf import generate_pdf
+from .interchange_label_pdf import generate_pdf,page_count
 
 router=APIRouter(prefix='/api/v1/store/interchange-labels',tags=['Etiquetas de intercambios'])
 settings_router=APIRouter(prefix='/api/v1/store/label-settings/interchanges',tags=['Parámetros de intercambios'])
@@ -54,13 +54,20 @@ def policy(db,company,delegation,zone,locked=False):
     row=(db.scalar(select(InterchangeLabelPolicy).where(InterchangeLabelPolicy.company_code==company,
         InterchangeLabelPolicy.delegation_code==delegation,InterchangeLabelPolicy.zone==zone).with_for_update().execution_options(populate_existing=True))
         if locked else db.get(InterchangeLabelPolicy,(company,delegation,zone)))
-    return {'company':company,'delegation':delegation,'zone':zone,'enabled':row.enabled if row else True,
-        'automatic':row.automatic if row else False,'version':row.version if row else 0}
+    # Preserve the old automatic setting, but source no longer splits documents.
+    legacy=[]
+    if row is None and zone in ('DETAIL','PACKING'):
+        legacy=[r for z in ('KARDEX','SGA') if (r:=db.get(InterchangeLabelPolicy,(company,delegation,z))) is not None and r.deleted_at is None]
+    return {'company':company,'delegation':delegation,'zone':zone,'enabled':row.enabled if row else (len(legacy)<2 or any(r.enabled for r in legacy)) if legacy else True,
+        'automatic':row.automatic if row else any(r.enabled and r.automatic for r in legacy),'version':row.version if row else 0}
+
 
 
 def job_info(job):
     return {'id':job.id,'document':job.document,'zone':job.zone,'status':job.status,'error':job.error,
-        'automatic':bool(job.automatic_key),'label_count':job.label_count,'created_at':job.created_at}
+        'automatic':bool(job.automatic_key),'label_count':job.label_count,'created_at':job.created_at,
+        'detail':job.document.get('_label_options',{}).get('detail',True),
+        'packing':job.document.get('_label_options',{}).get('packing',False)}
 
 
 def automatic_key(header,zone):
@@ -68,18 +75,24 @@ def automatic_key(header,zone):
     return hashlib.sha256(json.dumps(identity,ensure_ascii=True,separators=(',',':')).encode()).hexdigest()
 
 
-def create_job(db,header,lines,zone,automatic=False):
-    selected=[line for line in lines if line['zone']==zone]
-    if not selected:return None
-    config=policy(db,header['company'],header['origin_delegation'],zone,locked=True)
-    if not config['enabled'] or (automatic and not config['automatic']):return None
-    key=automatic_key(header,zone) if automatic else None
+def create_job(db,header,lines,detail=True,packing=True,automatic=False):
+    if not lines:return None
+    formats={}
+    for kind,requested in (('DETAIL',detail),('PACKING',packing)):
+        config=policy(db,header['company'],header['origin_delegation'],kind,locked=True)
+        formats[kind]=bool(requested and config['enabled'] and (not automatic or config['automatic']))
+    detail,packing=formats['DETAIL'],formats['PACKING']
+    if not detail and not packing:return None
+    key=automatic_key(header,'DOCUMENT_V2') if automatic else None
     if key and db.scalar(select(InterchangeLabelJob).where(InterchangeLabelJob.automatic_key==key)):return None
     copies=movement_config(db,'INTERCHANGE_ORDER')['copies']
+    document={**header,'_label_options':{'detail':detail,'packing':packing}}
+    kind='BOTH' if detail and packing else 'DETAIL' if detail else 'PACKING'
     job=InterchangeLabelJob(company_code=header['company'],warehouse_code=header['origin'],
-        delegation_code=header['origin_delegation'],zone=zone,document=header,automatic_key=key,copies=copies)
+        delegation_code=header['origin_delegation'],zone=kind,document=document,automatic_key=key,copies=copies)
     try:
-        job.pdf=generate_pdf(header,selected,copies);job.status='PENDING';job.label_count=len(selected)*copies
+        job.pdf=generate_pdf(header,lines,copies,detail=detail,packing=packing)
+        job.status='PENDING';job.label_count=page_count(lines,detail,packing)*copies
     except ValueError as exc:
         job.status='FAILED';job.error=str(exc)
     db.add(job)
@@ -90,7 +103,7 @@ class PolicyIn(BaseModel):
     model_config=ConfigDict(extra='forbid')
     company:int=Field(gt=0)
     delegation:str=Field(min_length=1,max_length=40)
-    zone:Literal['KARDEX','SGA']
+    zone:Literal['DETAIL','PACKING']
     enabled:bool
     automatic:bool
     version:int=Field(ge=0)
@@ -99,7 +112,7 @@ class PolicyIn(BaseModel):
 @settings_router.get('')
 def policies(user:User=Depends(operator),db=Depends(get_db)):
     try:
-        return {'items':[{**policy(db,s.company,s.code,z),'name':s.name} for s in seats(db,user) for z in ('KARDEX','SGA')]}
+        return {'items':[{**policy(db,s.company,s.code,z),'name':s.name} for s in seats(db,user) for z in ('DETAIL','PACKING')]}
     except Exception as exc:
         logger.exception('Error consultando delegaciones de etiquetas')
         raise HTTPException(503,'No se pudieron consultar las delegaciones de EXIT') from exc
@@ -112,7 +125,7 @@ def save_policy(data:PolicyIn,user:User=Depends(operator),db=Depends(get_db)):
     row=db.scalar(select(InterchangeLabelPolicy).where(InterchangeLabelPolicy.company_code==data.company,
         InterchangeLabelPolicy.delegation_code==data.delegation,InterchangeLabelPolicy.zone==data.zone).with_for_update())
     if (row.version if row else 0)!=data.version:raise HTTPException(409,'La configuración ha cambiado; actualiza antes de guardar')
-    if data.automatic and not data.enabled:raise HTTPException(422,'Activa este tipo de etiqueta antes de habilitar la generación automática')
+    if data.automatic and not data.enabled:raise HTTPException(422,'Activa este formato antes de habilitar la generación automática')
     if row is None:
         row=InterchangeLabelPolicy(company_code=data.company,delegation_code=data.delegation,zone=data.zone,version=0);db.add(row)
     row.enabled=data.enabled;row.automatic=data.automatic;row.version+=1
@@ -151,7 +164,12 @@ class PrepareIn(BaseModel):
     year:int=Field(ge=1900,le=9999)
     movement:int=Field(gt=0)
     movement_series:str=Field('',max_length=40)
-    zones:list[Literal['KARDEX','SGA']]=Field(default=['KARDEX','SGA'],min_length=1,max_length=2)
+    detail:bool=True
+    packing:bool=True
+    @model_validator(mode='after')
+    def selected(self):
+        if not (self.detail or self.packing):raise ValueError('Selecciona detalle, packing o ambos')
+        return self
 
 
 @router.post('/prepare')
@@ -162,8 +180,9 @@ def prepare(data:PrepareIn,user:User=Depends(operator),db=Depends(get_db)):
         found=[row for row in rows if row['movement_series']==data.movement_series]
         if len(found)!=1:raise HTTPException(404,'El movimiento ya no está disponible o no tiene una identidad única')
         header=enrich(found[0],warehouse_delegations(db));lines=source.fetch_lines(header)
-        jobs=[job for zone in dict.fromkeys(data.zones) if (job:=create_job(db,header,lines,zone)) is not None]
-        if not jobs:raise HTTPException(422,'No hay líneas de los tipos seleccionados o están desactivados en esta delegación')
+        job=create_job(db,header,lines,detail=data.detail,packing=data.packing)
+        jobs=[job] if job is not None else []
+        if not jobs:raise HTTPException(422,'No hay materiales o los formatos seleccionados están desactivados en esta delegación')
         db.flush()
         audit(db,user,'INTERCHANGE_LABELS_GENERATED','INTERCHANGE',str(header['movement']),{'jobs':[j.id for j in jobs]})
         db.commit()
@@ -198,7 +217,7 @@ def pdf(job_id:str,user:User=Depends(operator),db=Depends(get_db)):
     job=visible_job(db,user,job_id)
     if not job.pdf:raise HTTPException(409,job.error or 'El PDF no está disponible')
     return Response(job.pdf,media_type='application/pdf',headers={'Cache-Control':'no-store',
-        'Content-Disposition':'inline; filename="packing-intercambio.pdf"'})
+        'Content-Disposition':'inline; filename="etiquetas-intercambio.pdf"'})
 
 
 @router.post('/queue/{job_id}/archive')
