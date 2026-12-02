@@ -13,9 +13,9 @@ def number(value):
     return format(Decimal(str(value)).normalize(),'f').replace('.',',')
 
 
-def date(value):
+def date(value,include_time=True):
     if not value:return 'Pendiente'
-    try:return datetime.fromisoformat(value).strftime('%d/%m/%Y %H:%M')
+    try:return datetime.fromisoformat(value).strftime('%d/%m/%Y %H:%M' if include_time else '%d/%m/%Y')
     except ValueError:return str(value)
 
 
@@ -40,13 +40,15 @@ def material_items(lines):
 
 def packing_pages(items):
     """Fit full descriptions/reference text; add pages rather than discard materials."""
+    # 36 mm of rows: five standard materials, three 2.4-mm lines each.
+    # Extra description/reference lines consume space and move whole rows to the next page.
     pages=[];page=[];used=0
     for item in items:
-        description=simpleSplit(item['description'],'Label',7.5,93.6*mm) or ['Sin descripción']
-        reference=simpleSplit('Ref. proveedor: '+(item['supplier_reference'] or '—')+' · '+item['unit'],'Label',6.5,93.6*mm)
-        height=4+3*len(description)+3*len(reference)
-        if height>26:raise ValueError(f"La descripción del material {item['article']} no cabe en este packing; revisa el diseño")
-        if page and used+height>26:pages.append(page);page=[];used=0
+        description=simpleSplit(item['description'],'Label',6.5,93.6*mm) or ['Sin descripción']
+        reference=simpleSplit('Ref. proveedor: '+(item['supplier_reference'] or '—')+' · '+item['unit'],'Label',6,93.6*mm)
+        height=2.4*(1+len(description)+len(reference))
+        if height>36.001:raise ValueError(f"La descripción del material {item['article']} no cabe en este packing; revisa el diseño")
+        if page and used+height>36.001:pages.append(page);page=[];used=0
         page.append((item,description,reference,height));used+=height
     if page:pages.append(page)
     return pages
@@ -60,22 +62,22 @@ def page_count(lines,detail=True,packing=True):
 def packing_page(c,header,rows,index,total):
     text(c,'PACKING DE INTERCAMBIO',4,72,9,True,width=75)
     text(c,f'{index+1}/{total}',85,72,8,width=12)
-    text(c,f"ORIGEN: {delegation_name(header['origin_name'])} · DESTINO: {delegation_name(header['destination_name'])}",4,67.5,8,True)
-    text(c,f"Almacén origen: {header['origin']} · Destino: {header['destination']}",4,64,7)
-    text(c,f"Solicitud: {date(header['requested_at'])} · Atención: {date(header['prepared_at'])}",4,60.5,6.8)
-    text(c,f"Usuario: {header['user_code']} · {header['user_name']}",4,57,7)
+    text(c,f"Origen: {delegation_name(header['origin_name'])} (alm. {header['origin']}) · Destino: {delegation_name(header['destination_name'])} (alm. {header['destination']})",4,68.5,7,True)
+    text(c,f"Solicitud: {date(header['requested_at'],False)} · Atención: {date(header['prepared_at'],False)} · Usuario: {header['user_code']} {header['user_name']}",4,65,6.5)
     for x,label,width in ((4,'MATERIAL / DESCRIPCIÓN',43),(48,'TIPO',23),(73,'SOL.',12),(86,'SERV.',12)):
-        text(c,label,x,53,6.5,True,width=width)
-    y=49.5
+        text(c,label,x,61,6.5,True,width=width)
+    c.setLineWidth(.3)
+    c.line(4*mm,60*mm,97.6*mm,60*mm)
+    y=57.5
     for item,description,reference,height in rows:
-        text(c,item['article'],4,y,9,True,width=43)
-        text(c,item['zone'],48,y,7,True,width=23)
-        text(c,number(item['requested']),73,y,8,True,width=12)
-        text(c,number(item['served']),86,y,8,True,width=12)
-        for i,line in enumerate(description):text(c,line,4,y-3*(i+1),7.5)
-        for i,line in enumerate(reference):text(c,line,4,y-3*(len(description)+i+1),6.5)
+        text(c,item['article'],4,y,7.5,True,width=43)
+        text(c,item['zone'],48,y,6.3,True,width=23)
+        text(c,number(item['requested']),73,y,7,True,width=12)
+        text(c,number(item['served']),86,y,7,True,width=12)
+        for i,line in enumerate(description):text(c,line,4,y-2.4*(i+1),6.5)
+        for i,line in enumerate(reference):text(c,line,4,y-2.4*(len(description)+i+1),6)
         y-=height
-    barcode(c,f"I{header['company']}/"+identifier(header,True),17.5,'INTERCAMBIO '+identifier(header,True),height=6)
+    barcode(c,f"I{header['company']}/"+identifier(header,True),16.5,'INTERCAMBIO '+identifier(header,True),height=6)
     barcode(c,f"M{header['company']}/"+identifier(header),6.5,'MOVIMIENTO '+identifier(header),height=5.5)
     c.showPage()
 
