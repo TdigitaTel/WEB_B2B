@@ -5,7 +5,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete,select
-from app import interchange_labels as module,interchange_label_source as source,interchange_label_worker as worker,location_labels
+from app import interchange_labels as module,interchange_label_source as source,location_labels
 from app.interchange_label_pdf import generate_pdf
 from app.bootstrap import main as bootstrap
 from app.db import SessionLocal
@@ -52,20 +52,14 @@ def staff(monkeypatch):
 def body(**patch):return dict(company=1,warehouse='00',year=2026,movement=10914,movement_series='',**patch)
 
 
-def test_scope_and_policy_permissions(staff):
+def test_scope_permissions(staff):
     client,uid=staff
     assert client.get('/api/v1/store/interchange-labels/options').json()['warehouses'][0]['code']=='00'
     for company,warehouse in ((2,'00'),(1,'02'),(1,'99')):
         assert client.get(f'/api/v1/store/interchange-labels?company={company}&warehouse={warehouse}').status_code==403
         assert client.post('/api/v1/store/interchange-labels/prepare',json={**body(),'company':company,'warehouse':warehouse}).status_code==403
-    policies=client.get('/api/v1/store/label-settings/interchanges').json()['items']
-    assert len(policies)==2 and not any(p['automatic'] for p in policies)
-    p=policies[0];p.pop('name');p['automatic']=True
-    assert client.put('/api/v1/store/label-settings/interchanges',json=p).status_code==200
-    assert client.put('/api/v1/store/label-settings/interchanges',json=p).status_code==409
-    assert client.put('/api/v1/store/label-settings/interchanges',json={**p,'delegation':'02'}).status_code==403
+    assert '/api/v1/store/label-settings/interchanges' not in app.openapi()['paths']
     with SessionLocal() as db:db.get(OperatorAccess,uid).permissions={'labels':True,'settings':False};db.commit()
-    assert client.get('/api/v1/store/label-settings/interchanges').status_code==403
     assert client.get('/api/v1/store/interchange-labels/queue').status_code==200
     with SessionLocal() as db:db.get(OperatorAccess,uid).permissions={'labels':False,'settings':True};db.commit()
     assert client.get('/api/v1/store/interchange-labels/queue').status_code==403
@@ -99,25 +93,6 @@ def test_queue_scoped_even_if_pdf_id_is_known(staff):
     assert client.get('/api/v1/store/interchange-labels/queue').json()['items']==[]
     assert client.get(f'/api/v1/store/interchange-labels/queue/{job_id}/pdf').status_code==403
     assert client.post(f'/api/v1/store/interchange-labels/queue/{job_id}/archive').status_code==403
-
-
-def test_worker_preparation_only_and_idempotent_after_archive_restart(staff,monkeypatch):
-    client,_=staff
-    with SessionLocal() as db:
-        db.add(InterchangeLabelPolicy(company_code=1,delegation_code='00',zone='SGA',enabled=True,automatic=True));db.commit()
-    calls=[]
-    def fetch(*a,**kw):calls.append(kw);return [header()]
-    monkeypatch.setattr(source,'fetch_headers',fetch)
-    with SessionLocal() as db:worker.scan(db)
-    jobs=client.get('/api/v1/store/interchange-labels/queue').json()['items']
-    assert len(jobs)==1 and jobs[0]['detail'] and jobs[0]['packing'] and jobs[0]['automatic']
-    assert calls[0]['preparation'] is True
-    client.post(f"/api/v1/store/interchange-labels/queue/{jobs[0]['id']}/archive")
-    with SessionLocal() as db:worker.scan(db)
-    with SessionLocal() as db:assert len(db.scalars(select(InterchangeLabelJob)).all())==1
-    monkeypatch.setattr(source,'fetch_headers',lambda *a,**kw:[{**header(),'movement':10915,'state':'Tránsito'},{**header(),'movement':10916,'state':'Recibido'}])
-    with SessionLocal() as db:worker.scan(db)
-    with SessionLocal() as db:assert len(db.scalars(select(InterchangeLabelJob)).all())==1
 
 
 def test_disabled_types_and_additional_warehouse_mapping(staff):
@@ -251,26 +226,17 @@ def test_packing_all_articles_once_with_pagination_and_totals():
     assert '12,5' in texts[0] and '10,5' in texts[0]
 
 
-def test_packing_only_automatic_configuration_respects_explicit_new_settings(staff):
+
+
+@pytest.mark.parametrize('detail,packing',[(True,False),(False,True),(True,True)])
+def test_old_delegation_configuration_does_not_restrict_printing(staff,detail,packing):
     client,_=staff
     with SessionLocal() as db:
-        db.add(InterchangeLabelPolicy(company_code=1,delegation_code='00',zone='DETAIL',enabled=True,automatic=False))
-        db.add(InterchangeLabelPolicy(company_code=1,delegation_code='00',zone='PACKING',enabled=True,automatic=True))
+        for kind in ('DETAIL','PACKING','KARDEX','SGA'):
+            db.add(InterchangeLabelPolicy(company_code=1,delegation_code='00',zone=kind,enabled=False,automatic=True))
         db.commit()
-    with SessionLocal() as db:worker.scan(db)
-    jobs=client.get('/api/v1/store/interchange-labels/queue').json()['items']
-    assert len(jobs)==1 and jobs[0]['packing'] and not jobs[0]['detail']
-    assert jobs[0]['label_count']==1
-    with SessionLocal() as db:worker.scan(db)
-    assert len(client.get('/api/v1/store/interchange-labels/queue').json()['items'])==1
-
-
-def test_disabled_format_never_prints_even_if_requested(staff):
-    client,_=staff
-    p={'company':1,'delegation':'00','zone':'DETAIL','enabled':False,'automatic':False,'version':0}
-    assert client.put('/api/v1/store/label-settings/interchanges',json=p).status_code==200
-    response=client.post('/api/v1/store/interchange-labels/prepare',json=body())
+    response=client.post('/api/v1/store/interchange-labels/prepare',json={**body(),'detail':detail,'packing':packing})
     assert response.status_code==200,response.text
     job=response.json()['items'][0]
-    assert not job['detail'] and job['packing']
-    assert client.post('/api/v1/store/interchange-labels/prepare',json={**body(),'detail':True,'packing':False}).status_code==422
+    assert (job['detail'],job['packing'])==(detail,packing)
+    assert not job['automatic']

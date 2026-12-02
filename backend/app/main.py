@@ -102,9 +102,8 @@ from .delegation_warehouses import router as delegation_warehouses_router
 app.include_router(delegation_warehouses_router)
 from .delivery_labels import router as delivery_labels_router
 app.include_router(delivery_labels_router)
-from .interchange_labels import router as interchange_labels_router, settings_router as interchange_settings_router
+from .interchange_labels import router as interchange_labels_router
 app.include_router(interchange_labels_router)
-app.include_router(interchange_settings_router)
 from .label_settings import router as label_settings_router
 app.include_router(label_settings_router)
 from .location_labels import router as location_labels_router
