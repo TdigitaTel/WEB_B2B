@@ -76,6 +76,16 @@ services:
     mem_limit: 256m
     restart: unless-stopped
 
+  interchange-label-worker:
+    image: webb2b-api:${IMAGE_TAG:-local}
+    command: ["python", "-m", "app.interchange_label_worker"]
+    environment: *api-environment
+    depends_on:
+      api:
+        condition: service_healthy
+    mem_limit: 512m
+    restart: unless-stopped
+
   customer-sync:
     image: webb2b-api:${IMAGE_TAG:-local}
     build: ./backend

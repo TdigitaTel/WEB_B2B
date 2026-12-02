@@ -36,9 +36,10 @@ def movement_config(db, movement):
         raise HTTPException(422,'Tipo de movimiento no válido')
     row = db.get(LabelMovementSetting, movement)
     values = {**DEFAULTS, **(row.configuration if row else {})}
+    if movement=='INTERCHANGE_ORDER':values['label_size']='101.6x76.2'
     width,height = SIZES[values['label_size']]
     return {**values, 'movement':movement, 'name':MOVEMENTS[movement], 'version':row.version if row else 0,
-            'width_mm':width, 'height_mm':height, 'implemented':movement in {'SALE_DELIVERY','LOCATION'}}
+            'width_mm':width, 'height_mm':height, 'implemented':movement in {'SALE_DELIVERY','LOCATION','INTERCHANGE_ORDER'}}
 
 
 def user_config(db, user, movement='SALE_DELIVERY'):
@@ -62,6 +63,8 @@ def listing(user:User=Depends(manager), db=Depends(get_db)):
 def save(movement:str, data:SettingsIn, user:User=Depends(manager), db=Depends(get_db)):
     if movement not in MOVEMENTS:
         raise HTTPException(422,'Tipo de movimiento no válido')
+    if movement=='INTERCHANGE_ORDER' and data.label_size!='101.6x76.2':
+        raise HTTPException(422,'Los intercambios utilizan etiquetas de 101,6 × 76,2 mm')
     row = db.query(LabelMovementSetting).filter_by(movement_type=movement).with_for_update().first()
     if (row.version if row else 0)!=data.version:
         raise HTTPException(409,'Los parámetros han cambiado; actualiza antes de guardar')

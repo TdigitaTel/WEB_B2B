@@ -13,3 +13,7 @@ services:
   replenishment-worker:
     environment:
       APP_ENV: development
+
+  interchange-label-worker:
+    environment:
+      APP_ENV: development
