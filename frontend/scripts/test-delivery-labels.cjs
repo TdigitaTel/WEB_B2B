@@ -62,6 +62,14 @@ const setInput=(el,value)=>{Object.getOwnPropertyDescriptor(dom.window.HTMLInput
  await React.act(async()=>button('Preparar etiquetas').click());
  payload=JSON.parse(calls.filter(([url])=>url.endsWith('/pdf')).at(-1)[1].body);
  assert.equal(payload.documents[0].detail,false);assert.equal(payload.documents[0].packing,true);
+ const packing=[...document.querySelectorAll('label')].find(l=>l.textContent===' Packing').querySelector('input');
+ await React.act(async()=>detail.click());
+ await React.act(async()=>packing.click());
+ await React.act(async()=>button('Preparar etiquetas').click());
+ payload=JSON.parse(calls.filter(([url])=>url.endsWith('/pdf')).at(-1)[1].body);
+ assert.equal(payload.documents[0].detail,true);assert.equal(payload.documents[0].packing,false);
+ await React.act(async()=>detail.click());assert.equal(button('Preparar etiquetas').disabled,true);
+ await React.act(async()=>detail.click());
  await React.act(async()=>button('Siguiente').click());assert.ok(calls.some(([url])=>url.includes('page=2')));
  await React.act(async()=>root.render(React.createElement(Settings)));
  assert.equal(document.querySelector('[aria-label="Impresora predeterminada"]'),null);

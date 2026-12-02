@@ -1,11 +1,11 @@
-"""Poll EXIT preparation state; persist each movement/type once, never auto-print."""
+"""Poll EXIT preparation state; persist each complete movement once, never auto-print."""
 import logging
 import time
 from contextlib import contextmanager
 from sqlalchemy import select,text
 from .db import SessionLocal,engine
 from .models import InterchangeLabelPolicy,InterchangeLabelJob
-from .interchange_labels import warehouse_delegations,enrich,automatic_key,create_job
+from .interchange_labels import warehouse_delegations,enrich,automatic_key,create_job,policy
 from . import interchange_label_source as source
 
 logger=logging.getLogger(__name__)
@@ -27,12 +27,13 @@ def scan(db):
     policies=db.scalars(select(InterchangeLabelPolicy).where(InterchangeLabelPolicy.enabled.is_(True),
         InterchangeLabelPolicy.automatic.is_(True),InterchangeLabelPolicy.deleted_at.is_(None))).all()
     if not policies:return
-    configured={(p.company_code,p.delegation_code,p.zone) for p in policies}
+    configured={(p.company_code,p.delegation_code) for p in policies}
     mapping=warehouse_delegations(db)
     for (company,warehouse),seats in mapping.items():
         if len(seats)!=1:continue  # Ambiguous ownership cannot authorize automatic generation.
-        zones=[z for z in ('KARDEX','SGA') if (company,seats[0].code,z) in configured]
-        if not zones:continue
+        if (company,seats[0].code) not in configured:continue
+        formats={kind:policy(db,company,seats[0].code,kind) for kind in ('DETAIL','PACKING')}
+        if not any(p['enabled'] and p['automatic'] for p in formats.values()):continue
         page=1
         while True:
             try:rows=source.fetch_headers(company,warehouse,page=page,preparation=True,page_size=200)
@@ -41,12 +42,11 @@ def scan(db):
             for row in rows[:200]:
                 # Defence in depth: only the order header state can trigger this worker.
                 if source.clean(row['state']).casefold()!='preparación':continue
-                pending=[zone for zone in zones if not db.scalar(select(InterchangeLabelJob.id).where(
-                    InterchangeLabelJob.automatic_key==automatic_key(row,zone)))]
-                if not pending:continue
+                if db.scalar(select(InterchangeLabelJob.id).where(
+                    InterchangeLabelJob.automatic_key==automatic_key(row,'DOCUMENT_V2'))):continue
                 try:
                     header=enrich(row,mapping);lines=source.fetch_lines(header)
-                    for zone in pending:create_job(db,header,lines,zone,automatic=True)
+                    create_job(db,header,lines,automatic=True)
                     db.commit()
                 except Exception:
                     db.rollback();logger.exception('INTERCHANGE_LABEL_GENERATION_FAILED company=%s movement=%s',company,row['movement'])
