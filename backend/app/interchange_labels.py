@@ -9,6 +9,8 @@ from .db import get_db
 from .models import User,DelegationWarehouse,InterchangeLabelJob
 from .delegations import fetch_delegations
 from .location_labels import allowed_warehouses,require_warehouse
+from .label_images import load_images
+from .erp_db import fetch_product_image
 from .label_settings import movement_config
 from . import interchange_label_source as source
 from .interchange_label_pdf import generate_pdf,page_count
@@ -50,13 +52,14 @@ def job_info(job):
 def create_job(db,header,lines,detail=True,packing=True):
     if not lines:return None
     if not detail and not packing:raise ValueError('Selecciona detalle, packing o ambos')
-    copies=movement_config(db,'INTERCHANGE_ORDER')['copies']
+    config=movement_config(db,'INTERCHANGE_ORDER');copies=config['copies']
     document={**header,'_label_options':{'detail':detail,'packing':packing}}
     kind='BOTH' if detail and packing else 'DETAIL' if detail else 'PACKING'
     job=InterchangeLabelJob(company_code=header['company'],warehouse_code=header['origin'],
         delegation_code=header['origin_delegation'],zone=kind,document=document,copies=copies)
     try:
-        job.pdf=generate_pdf(header,lines,copies,detail=detail,packing=packing)
+        thumbnails=load_images(db,(line['article'] for line in lines),fetch_product_image) if detail and config['show_images'] else {}
+        job.pdf=generate_pdf(header,lines,copies,detail=detail,packing=packing,thumbnails=thumbnails,show_images=config['show_images'])
         job.status='PENDING';job.label_count=page_count(lines,detail,packing)*copies
     except ValueError as exc:
         job.status='FAILED';job.error=str(exc)

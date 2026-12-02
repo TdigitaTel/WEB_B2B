@@ -21,17 +21,15 @@ En **Parámetros → Etiquetas por movimiento**, con el permiso `settings`, se g
 - Albaranes de compra (`PURCHASE_DELIVERY`).
 - Ubicaciones de almacén (`LOCATION`).
 
-Está implementada la impresión de albaranes de venta y de ubicaciones. En los demás tipos se pueden preparar parámetros; la interfaz avisa de que aún no tienen impresión.
+Está implementada la impresión de albaranes de venta, intercambios y ubicaciones. En los demás tipos se pueden preparar parámetros; la interfaz avisa de que aún no tienen impresión.
 
 Cada movimiento configura tamaño de etiqueta (101,6 × 76,2 mm o 101,6 × 152,4 mm), copias por documento (1 por defecto, máximo 20) y presencia de miniaturas en etiquetas. La impresora y la resolución se seleccionan en el diálogo del navegador o del controlador, no en la web. No existe una configuración universal de copias para todos los movimientos: cada uno tiene sus propios valores generales.
 
-Las copias se aplican de manera uniforme a todas las etiquetas de material y a todas las páginas del packing. Por ejemplo: 4 materiales y 2 etiquetas de packing con 2 copias generan 12 etiquetas. No se divide ni modifica la cantidad de mercancía. La API toma copias, tamaño e imágenes de los parámetros guardados; no admite copias por línea enviadas por el navegador. Los cambios generales llevan versión para evitar sobrescribir cambios concurrentes.
+Las copias se aplican de manera uniforme a todas las etiquetas de material y a todas las páginas del packing. Por ejemplo: 4 materiales y 1 etiqueta de packing con 2 copias generan 10 etiquetas. No se divide ni modifica la cantidad de mercancía. La API toma copias, tamaño e imágenes de los parámetros guardados; no admite copias por línea enviadas por el navegador. Los cambios generales llevan versión para evitar sobrescribir cambios concurrentes.
 
 ## Impresión con el navegador
 
-Seleccionar albaranes, marcar detalle y/o packing y pulsar «Preparar etiquetas». La vista previa muestra el PDF generado. «Imprimir etiquetas» solicita la ventana de impresión del PDF, donde el usuario selecciona la Zebra o cualquier impresora instalada en su ordenador. No se listan ni seleccionan dispositivos desde la web y no se requieren programas adicionales.
-
-El botón se habilita cuando se carga el visor. No imprime la página de la aplicación ni confirma que el trabajo haya salido: la impresión se confirma en el diálogo del navegador. Si el visor no permite abrir ese diálogo, usar «Abrir PDF» (nueva pestaña) y su botón de imprimir, o «Descargar PDF».
+Seleccionar albaranes, marcar detalle y/o packing y pulsar «Generar PDF». La vista previa muestra el PDF generado. «Abrir PDF para imprimir» lo abre en una pestaña; desde el icono de impresora del visor se elige la Zebra o cualquier impresora instalada. También se puede descargar el PDF. Es el mismo recorrido para albaranes, intercambios y ubicaciones. No se listan dispositivos desde la web, no hay impresión directa del iframe y no se requieren programas adicionales.
 
 Seleccionar en el controlador el tamaño mostrado, tamaño real / 100 % y una copia. Las copias configuradas por movimiento ya están repetidas dentro del archivo: aumentar las copias del diálogo las multiplicaría otra vez. El navegador no permite imponer una impresora ni guardar una selección por usuario desde la web.
 
@@ -39,11 +37,11 @@ Se retira la dependencia de QZ Tray y sus controles de búsqueda e impresión. L
 
 ## Etiquetas
 
-Primero salen todas las etiquetas de material del albarán y después sus packings. Un lote conserva agrupados los documentos. Hasta 20 albaranes y 500 etiquetas por generación, incluidas todas las copias. Ambos tamaños mantienen fuentes y barras sin estirarlas; el formato alto distribuye verticalmente los campos. El packing continúa en etiquetas de dos materiales, con código y cantidad destacados y descripción en hasta dos líneas, repitiendo cabecera y referencias.
+Primero salen todas las etiquetas de material del albarán y después sus packings. Un lote conserva agrupados los documentos. Hasta 20 albaranes y 500 etiquetas por generación, incluidas todas las copias. Ambos tamaños mantienen fuentes y barras sin estirarlas; el formato alto distribuye verticalmente los campos. El packing comparte la tabla compacta de intercambios: cabecera en tres filas, cinco materiales con descripciones habituales por etiqueta de 101,6 × 76,2 mm y códigos de barras al pie. Se miden las líneas completas de descripción, referencia y delegación de salida antes de paginar; los textos largos ocupan más espacio y continúan sin recortarse en páginas adicionales. El recuento y el límite de 500 usan esa misma paginación.
 
-Detalle individual: Bermúdez Ulloa y delegación de despacho arriba; código y referencia de proveedor, descripción, cantidad y miniatura opcional; cliente al pie. No se imprime número de serie de producto. Packing: cliente, NIF (o «No informado»), delegación, pedido y albarán con sus fechas, materiales y cantidades. Sin dirección del cliente. Los números bajo códigos de barras van centrados.
+Detalle individual: Bermúdez Ulloa y delegación de despacho arriba; código y referencia de proveedor, descripción, cantidad y miniatura opcional; cliente bajo el bloque del material, separado de la marca. Material, pedido vinculado y albarán llevan códigos de barras con sus identificadores completos centrados debajo. No se imprime número de serie de producto. Packing: cliente, NIF (o «No informado»), delegación, pedido y albarán con sus fechas, materiales y cantidades. Sin dirección del cliente. Los números bajo códigos de barras van centrados.
 
-La cabecera es compacta para dar prioridad al material. La etiqueta individual amplía código, descripción, cantidad e imagen. Las imágenes conservan los píxeles de origen, corrigen la orientación y recortan márgenes blancos; no se inventa detalle de originales de baja resolución.
+Albaranes e intercambios comparten tipografía, posiciones del bloque individual, miniatura y tabla de packing; conservan sus datos diferenciales. La cabecera es compacta para dar prioridad al material. La etiqueta individual amplía código, descripción, cantidad e imagen. Las imágenes conservan los píxeles de origen, corrigen la orientación y recortan márgenes blancos; no se inventa detalle de originales de baja resolución.
 
 PDF con fuentes incrustadas y Code 128 vectorial. Identificador de albarán `A{empresa}/{año}/{serie}/{número}`; pedido `P{empresa}/{año}/{serie}/{número}`; material: SKU. Identificadores internos, no SSCC/GS1 ni bulto único. Una copia repite la etiqueta. Se rechazan identificadores que no quepan en un código legible.
 

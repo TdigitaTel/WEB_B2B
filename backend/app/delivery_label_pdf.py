@@ -1,6 +1,5 @@
 """Thermal delivery labels. All text/barcodes remain vector; only thumbnails are raster."""
 from io import BytesIO
-import math
 import re
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import mm
@@ -11,6 +10,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from pathlib import Path
 import reportlab
+from .order_label_layout import packing_rows, packing_table, detail_heading, detail_material
 from PIL import Image, ImageChops, ImageOps
 
 # Bundled, embedded fonts render consistently without depending on Windows fonts.
@@ -19,11 +19,19 @@ pdfmetrics.registerFont(TTFont('Label', str(_font_dir / 'Vera.ttf')))
 pdfmetrics.registerFont(TTFont('Label-Bold', str(_font_dir / 'VeraBd.ttf')))
 
 WIDTH, HEIGHT = 101.6*mm, 76.2*mm
-PACKING_ITEMS_PER_PAGE = 2
+def packing_pages(items,store_name=None):
+    data=[]
+    for item in items:
+        annotation='Ref. proveedor: '+(item.get('supplier_reference') or '—')
+        if item.get('dispatch_delegation') and item['dispatch_delegation']!=store_name:
+            annotation+=' · Salida: '+delegation_name(item['dispatch_delegation'])
+        data.append({**item,'article':item['sku'],'annotation':annotation,
+                     'cells':[(73,f"{item['quantity']:g}",12,7),(86,item.get('unit') or 'UD',12,7)]})
+    return packing_rows(data)
 
 
-def packing_page_count(items):
-    return max(1, math.ceil(len(items)/PACKING_ITEMS_PER_PAGE))
+def packing_page_count(items,store_name=None):
+    return len(packing_pages(items,store_name))
 
 
 def label_image(content):
@@ -102,85 +110,37 @@ def delegation_name(value):
 
 
 def detail_page(c, note, item, index, copies, thumbnail, show_images=True):
-    doc, _ = references(note)
-    a_code, _ = codes(note)
-    text(c, 'BERMÚDEZ ULLOA', 4, 72, 8, True)
+    doc, order = references(note)
+    a_code, p_code = codes(note)
+    detail_heading(c,'DETALLE DE VENTA',index,copies,text)
     dispatch = item.get('dispatch_delegation') or note.get('store_name') or note['store_code']
-    text(c, f"DELEGACIÓN DE DESPACHO: {delegation_name(dispatch)}", 4, 68, 8, True)
-    c.line(4*mm, y_position(c,65)*mm, 97.6*mm, y_position(c,65)*mm)
-    description_width=62 if show_images else 93.6
-    text(c, item['sku'], 4, 58, 16, True, description_width)
-    if item.get('supplier_reference'):
-        text(c, f"Ref. proveedor: {item['supplier_reference']}", 4, 53, 8, width=description_width)
-    words = str(item.get('description') or '').split()
-    lines, line = [], ''
-    for word in words:
-        if stringWidth((line+' '+word).strip(), 'Label', 10.5) > description_width*mm:
-            lines.append(line); line = word
-        else:
-            line = (line+' '+word).strip()
-    if line: lines.append(line)
-    for n, line in enumerate(lines[:3]):
-        text(c, line, 4, 48-n*4.4, 10.5, width=description_width)
-    if show_images:
-        if thumbnail:
-            try:
-                image = label_image(thumbnail)
-                c.drawImage(image, 69*mm, y_position(c,37.5)*mm, 28.5*mm, 26*mm, preserveAspectRatio=True, anchor='c', mask='auto')
-            except Exception:
-                text(c, 'Sin miniatura', 74, 49, 6, width=23)
-        else:
-            text(c, 'Sin miniatura', 74, 49, 6, width=23)
-    text(c, f"Cantidad: {item['quantity']:g} {item.get('unit') or 'UD'}", 4, 33, 12.5, True)
-    text(c, f"Etiqueta {index}/{copies} · Fecha albarán {date_text(note.get('created_at'))}", 4, 29.5, 6.5)
-    barcode(c, item['sku'], 21, item['sku'], height=6)
-    barcode(c, a_code, 10, f"ALBARÁN {doc}", height=6)
-    text(c, f"CLIENTE: {note['customer_code']} · {note['customer_name']}", 4, 3.2, 7.5, True, align="center")
+    text(c, f"DELEGACIÓN DE DESPACHO: {delegation_name(dispatch)}", 4, 68.5, 7, True)
+    text(c, f"Albarán: {date_text(note.get('created_at'))} · Pedido: {date_text(note.get('order_date'))}",4,65,6.5)
+    detail_material(c,{**item,'article':item['sku']},thumbnail,show_images,text,label_image)
+    text(c, f"Cantidad: {item['quantity']:g} {item.get('unit') or 'UD'}", 4, 40, 10, True)
+    text(c, f"CLIENTE: {note['customer_code']} · {note['customer_name']}", 4, 35, 7, True, align="center")
+    barcode(c,item['sku'],26,item['sku'],height=6)
+    if p_code:barcode(c,p_code,15.5,'PEDIDO '+order,height=5.5)
+    else:text(c,'Sin pedido vinculado',4,17,7,align='center')
+    barcode(c,a_code,5,'ALBARÁN '+doc,height=5.5)
     c.showPage()
 
 
 def packing_page(c, note, items, page, pages):
     doc, order = references(note)
     a_code, p_code = codes(note)
-    text(c, f"PACKING {page}/{pages} · Albarán {date_text(note.get('created_at'))}", 4, 72, 7, True)
-    text(c, f"DELEGACIÓN DE DESPACHO: {delegation_name(note.get('store_name') or note['store_code'])}", 4, 68.5, 8, True)
-    text(c, f"{note['customer_code']} · {note['customer_name']}", 4, 65, 7.5, True)
-    text(c, f"NIF: {note.get('customer_tax_id') or 'No informado'}", 4, 61.5, 6.5)
-    if p_code:
-        text(c, f"Fecha pedido: {date_text(note.get('order_date'))}", 51, 61.5, 6.5, width=46.6)
-        barcode(c, p_code, 54, f"PEDIDO {order}", height=5.5)
-    else:
-        text(c, 'Sin pedido vinculado', 4, 54, 7)
-    barcode(c, a_code, 44, f"ALBARÁN {doc}", height=5.5)
-    text(c, 'MATERIAL / DESCRIPCIÓN', 4, 37, 6.5, True)
-    text(c, 'CANTIDAD', 78, 37, 6.5, True, 19.6)
-    c.line(4*mm, y_position(c,36)*mm, 97.6*mm, y_position(c,36)*mm)
-    for n, item in enumerate(items):
-        y = 32-n*17
-        text(c, item['sku'], 4, y, 10, True, width=71)
-        text(c, f"{item['quantity']:g} {item.get('unit') or 'UD'}", 78, y, 11, True, 19.6)
-        words = str(item.get('description') or '').split()
-        lines, line = [], ''
-        for word in words:
-            candidate = (line+' '+word).strip()
-            if line and stringWidth(candidate, 'Label', 9.5) > 93.6*mm:
-                lines.append(line); line = word
-            else:
-                line = candidate
-        if line: lines.append(line)
-        for index, value in enumerate(lines[:2]):
-            if index==1 and len(lines)>2: value+='…'
-            text(c,value,4,y-4-index*3.8,9.5)
-        annotations = []
-        if item.get('supplier_reference'):
-            annotations.append(f"Ref. prov.: {item['supplier_reference']}")
-        dispatch = item.get('dispatch_delegation')
-        if dispatch and dispatch != note.get('store_name'):
-            annotations.append(f"Salida: {delegation_name(dispatch)}")
-        if annotations:
-            text(c, ' · '.join(annotations), 4, y-11.2, 7, width=93.6)
-        if n==0:
-            c.line(4*mm,y_position(c,19.5)*mm,97.6*mm,y_position(c,19.5)*mm)
+    text(c,'PACKING DE VENTA',4,72,9,True,width=43)
+    text(c,'Despacho: '+delegation_name(note.get('store_name') or note['store_code']),48,72,6.5,True,width=35)
+    text(c,f'{page}/{pages}',85,72,7,width=12)
+    text(c,f"{note['customer_code']} · {note['customer_name']}",4,68.5,7,True,width=65)
+    text(c,f"NIF: {note.get('customer_tax_id') or 'No informado'}",70,68.5,6.5,width=27.6)
+    text(c,f"Albarán: {date_text(note.get('created_at'))} · Pedido: {date_text(note.get('order_date'))}",4,65,6.5)
+    # The caller paginates using exactly these measured rows, including dispatch annotations.
+    rows=packing_pages(items,note.get('store_name'))[0] if items else []
+    packing_table(c,rows,text,((4,'MATERIAL / DESCRIPCIÓN',66),(73,'CANT.',12),(86,'UD.',12)))
+    if p_code:barcode(c,p_code,16.5,'PEDIDO '+order,height=6)
+    else:text(c,'Sin pedido vinculado',4,19,7,align='center')
+    barcode(c,a_code,6.5,'ALBARÁN '+doc,height=5.5)
     c.showPage()
 
 
@@ -199,9 +159,9 @@ def generate_pdf(jobs, thumbnails=None, *, height_mm=76.2, show_images=True, pac
                 for n in range(copies):
                     detail_page(c, note, item, n+1, copies, thumbnails.get(item['sku']),show_images=show_images)
         if packing:
-            pages = packing_page_count(note['items'])
+            pages = packing_pages(note['items'],note.get('store_name'))
             for copy in range(packing_copies):
-                for n in range(pages):
-                    packing_page(c, note, note['items'][n*PACKING_ITEMS_PER_PAGE:(n+1)*PACKING_ITEMS_PER_PAGE], n+1, pages)
+                for n,rows in enumerate(pages):
+                    packing_page(c,note,[row[0] for row in rows],n+1,len(pages))
     c.save()
     return output.getvalue()
