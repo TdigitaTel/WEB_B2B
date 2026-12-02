@@ -7,11 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from .auth import require_roles, audit
 from .db import get_db
-from .models import User, Product, LabelUserPrinter
+from .models import User, LabelUserPrinter
 from .operator_permissions import delegation_scope
 from .delegations import fetch_delegations
 from .erp_db import fetch_customer_delivery_notes, fetch_product_image
-from .config import settings
+from .label_images import load_images
 from .delivery_label_pdf import generate_pdf, packing_page_count
 from .label_settings import user_config
 from .account_permissions import effective_permissions
@@ -142,27 +142,15 @@ def print_labels(data: PrintIn, user: User = Depends(operator), db=Depends(get_d
             note=scoped_document(db,user,identity)
             quantities={item['line']:copies for item in note['items']}
             count=len(note['items']) if job.detail else 0
-            count+=packing_page_count(note['items']) if job.packing else 0
+            count+=packing_page_count(note['items'],note.get('store_name')) if job.packing else 0
             total+=count*copies
             if total > 500:
                 raise HTTPException(422, 'Selecciona como máximo 500 etiquetas por impresión')
             jobs.append((note, job.detail, job.packing, quantities))
         if not total:
             raise HTTPException(422, 'Selecciona al menos una etiqueta')
-        thumbnails = {}
-        for note, detail, _, quantities in jobs:
-            if not detail or not config['show_images']: continue
-            for item in note['items']:
-                sku = item['sku']
-                if sku in thumbnails or not quantities.get(item['line'], 1): continue
-                product = db.scalar(select(Product).where(Product.sku == sku))
-                image = product.image_data if product and settings.product_image_source != 'sqlserver' else None
-                if not image and settings.product_image_source != 'postgres':
-                    try:
-                        image = fetch_product_image(sku)
-                    except Exception:
-                        logger.warning('Miniatura no disponible para etiqueta %s', sku)
-                thumbnails[sku] = image
+        skus=(item['sku'] for note,detail,_,quantities in jobs if detail for item in note['items'] if quantities.get(item['line'],1))
+        thumbnails=load_images(db,skus,fetch_product_image) if config['show_images'] else {}
         pdf = generate_pdf(jobs, thumbnails, height_mm=config['height_mm'], show_images=config['show_images'], packing_copies=copies)
         audit(db, user, 'DELIVERY_LABELS_GENERATED', 'DELIVERY_NOTES', None, {'documents': [list(i) for i in sorted(identities)], 'labels': total,'configuration':config})
         db.commit()

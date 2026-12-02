@@ -102,8 +102,8 @@ def test_listing_and_print_are_scoped_and_prices_not_exposed(staff,monkeypatch):
     payload={'documents':[{'company':1,'year':2026,'series':'AL','number':123,'detail':True,'packing':True}]}
     response=client.post('/api/v1/store/delivery-labels/pdf',json=payload)
     assert response.status_code==200,response.text
-    assert response.headers['x-label-count']=='6'  # 4 details + 2 packing sheets
-    assert len(re.findall(rb'/Type /Page\b',response.content))==6
+    assert response.headers['x-label-count']=='5'  # 4 details + 1 compact packing sheet
+    assert len(re.findall(rb'/Type /Page\b',response.content))==5
     assert calls[-1]['document_key']==(1,2026,'AL',123)
     assert calls[-1]['delegation_keys']==[(1,'00'),(1,'02')]
     payload['documents'][0]['company']=2
@@ -141,7 +141,7 @@ def test_module_denied_on_every_endpoint(monkeypatch):
 
 def test_pdf_modes_copies_and_packing_continuations():
     n=note()
-    for detail,packing,count in [(True,False,4),(False,True,2),(True,True,6)]:
+    for detail,packing,count in [(True,False,4),(False,True,1),(True,True,5)]:
         pdf=generate_pdf([(n,detail,packing,{})])
         assert len(re.findall(rb'/Type /Page\b',pdf))==count
         assert pdf.startswith(b'%PDF')
@@ -180,8 +180,8 @@ def test_label_image_removes_padding_without_downsampling_or_black_transparency(
     assert prepared.getRGBData()[:3]==bytes((255,255,255))
 
 
-def test_packing_continues_after_two_materials_and_keeps_all_lines(staff,monkeypatch):
-    n=note();n['items']=n['items'][:3]
+def test_packing_continues_after_five_materials_and_keeps_all_lines(staff,monkeypatch):
+    n=note();n['items']=[{**n['items'][0],'line':i,'sku':f'9900{i}'} for i in range(1,7)]
     recorded=[]
     from app import delivery_label_pdf
     original=delivery_label_pdf.packing_page
@@ -195,7 +195,7 @@ def test_packing_continues_after_two_materials_and_keeps_all_lines(staff,monkeyp
     assert response.status_code==200,response.text
     assert response.headers['x-label-count']=='2'
     assert len(re.findall(rb'/Type /Page\b',response.content))==2
-    assert recorded==[([1,2],1,2),([3],2,2)]
+    assert recorded==[([1,2,3,4,5],1,2),([6],2,2)]
 
 
 def test_label_layout_separates_customer_and_centers_barcode_captions():
@@ -220,7 +220,7 @@ def test_label_layout_separates_customer_and_centers_barcode_captions():
     c=Recorder(); detail_page(c,n,item,1,1,None)
     customer=next(p for p in c.placed if p[3].startswith('CLIENTE:'))
     header=next(p for p in c.placed if p[3]=='BERMÚDEZ ULLOA')
-    assert customer[2] == pytest.approx(3.2*mm) and customer[2] < header[2]
+    assert customer[2] == pytest.approx(35*mm) and customer[2] < header[2]
     assert any(p[3]=='DELEGACIÓN DE DESPACHO: Ferrol' for p in c.placed)
     assert any(p[3]=='Ref. proveedor: PROV-03283' for p in c.placed)
     for value in (item['sku'],'ALBARÁN 2026/AL/123'):
@@ -230,7 +230,7 @@ def test_label_layout_separates_customer_and_centers_barcode_captions():
     c=Recorder(); packing_page(c,n,[item],1,1)
     assert not any(n['customer_address'] in p[3] for p in c.placed)
     assert any(p[3]=='NIF: B12345678' for p in c.placed)
-    assert any(p[3]=='DELEGACIÓN DE DESPACHO: Ferrol' for p in c.placed)
+    assert any(p[3]=='Despacho: Ferrol' for p in c.placed)
     for value in ('PEDIDO 2026/PV/88','ALBARÁN 2026/AL/123'):
         caption=next(p for p in c.placed if p[0]=='center' and p[3]==value)
         assert caption[1] == pytest.approx(WIDTH/2)
@@ -287,10 +287,10 @@ def test_general_copies_size_images_and_future_movements(staff,general_settings,
     assert pref['printer_name']=='General Zebra' and pref['dpi']==300
     response=client.post('/api/v1/store/delivery-labels/pdf',json={'documents':[{'company':1,'year':2026,'series':'AL','number':123}]})
     assert response.status_code==200,response.text
-    assert response.headers['x-label-count']=='12'
+    assert response.headers['x-label-count']=='10'
     assert image_queries==[]
     assert response.headers['x-label-height']=='152.4'
-    assert len(re.findall(rb'/Type /Page\b',response.content))==12
+    assert len(re.findall(rb'/Type /Page\b',response.content))==10
     assert client.put('/api/v1/store/delivery-labels/preferences',json={'copies':99}).status_code==422
     assert client.put('/api/v1/store/label-settings/PURCHASE_ORDER',json={**settings,'copies':3,'version':0}).status_code==200
     assert client.get('/api/v1/store/delivery-labels/preferences').json()['copies']==2
@@ -361,3 +361,34 @@ def test_label_operator_cannot_change_general_settings_but_can_view_images(staff
     assert client.get('/api/v1/store/label-settings').status_code==403
     assert client.put('/api/v1/store/label-settings/SALE_DELIVERY',json={}).status_code==403
     assert client.get('/api/v1/products/by-sku/MISSING-LABEL-IMAGE/visual').status_code==200
+
+
+@pytest.mark.parametrize('count,expected',[(5,1),(6,2),(10,2),(11,3)])
+def test_compact_sale_packing_matches_five_material_layout(count,expected):
+    from io import BytesIO
+    from pypdf import PdfReader
+    from app.delivery_label_pdf import packing_page_count
+    n=note();n['customer_tax_id']='B12345678'
+    n['items']=[{**n['items'][0],'sku':f'990{i:02d}','line':i,
+                 'description':'ENLACE TUERCA LOCA PPR EGB 32-1 PULGADA'} for i in range(count)]
+    pages=PdfReader(BytesIO(generate_pdf([(n,False,True,{})]))).pages
+    assert len(pages)==expected==packing_page_count(n['items'],n['store_name'])
+    content=''.join(page.extract_text() for page in pages)
+    for item in n['items']:assert content.count(item['sku'])==1
+    assert all('NIF: B12345678' in page.extract_text() and 'PEDIDO 2026/PV/88' in page.extract_text()
+               and 'ALBARÁN 2026/AL/123' in page.extract_text() for page in pages)
+
+
+def test_sale_packing_measures_long_descriptions_and_dispatch_annotations():
+    from io import BytesIO
+    from pypdf import PdfReader
+    from app.delivery_label_pdf import packing_page_count
+    n=note()
+    n['items']=[{**n['items'][0],'line':i,'sku':f'880{i:02d}',
+        'description':'ENLACE PARA TUBERÍA CON ACCESORIOS DE INSTALACIÓN Y SOPORTES DE FIJACIÓN PARA EQUIPOS DE CALEFACCIÓN',
+        'dispatch_delegation':'Bermúdez Ulloa San Diego / A Coruña'} for i in range(7)]
+    pages=PdfReader(BytesIO(generate_pdf([(n,False,True,{})],packing_copies=2))).pages
+    assert len(pages)==packing_page_count(n['items'],n['store_name'])*2
+    content=''.join(page.extract_text() for page in pages)
+    assert content.count('CALEFACCIÓN')==14 and content.count('Salida: San Diego / A Coruña')==14
+    for item in n['items']:assert content.count(item['sku'])==2

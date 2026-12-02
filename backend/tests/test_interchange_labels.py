@@ -29,6 +29,7 @@ def lines():
 
 @pytest.fixture
 def staff(monkeypatch):
+    monkeypatch.setattr(module,'fetch_product_image',lambda sku:None)
     seats=[Delegation(1,'00','Almeiras','','00','Almeiras'),Delegation(1,'02','Ferrol','','02','Ferrol')]
     for mod in (module,location_labels):monkeypatch.setattr(mod,'fetch_delegations',lambda:seats)
     monkeypatch.setattr(location_labels,'fetch_warehouses',lambda:[{'company_code':c,'code':w,'name':w} for c,w in ((1,'00'),(1,'99'),(1,'02'),(2,'00'))])
@@ -181,13 +182,13 @@ def test_pdf_all_requested_content_and_barcodes(monkeypatch):
     monkeypatch.setattr(pdf,'barcode',barcode);monkeypatch.setattr(pdf,'text',text)
     h={**header(),'origin_name':'Almeiras','destination_name':'Ferrol','prepared_at':None}
     content=pdf.generate_pdf(h,lines())
-    assert payloads==['I1/2026/1234','M1/2026/10914','03283','I1/2026/1234','M1/2026/10914']
+    assert payloads==['03283','I1/2026/1234','M1/2026/10914','I1/2026/1234','M1/2026/10914']
     assert any('Atención: Pendiente' in p for p in placed)
     assert any('Ref. proveedor: REF-123' in p for p in placed)
     assert any('12,5' in p and '10,5' in p for p in placed)
     assert 'PACKING DE INTERCAMBIO' in placed and 'DETALLE DE INTERCAMBIO' in placed
     assert 'KARDEX / SGA' in placed
-    assert 'Almacén origen: 00 · Destino: 02' in placed
+    assert 'Origen: Almeiras (alm. 00) · Destino: Ferrol (alm. 02)' in placed
     assert len(re.findall(rb'/Type /Page\b',content))==2
 
 
@@ -276,3 +277,54 @@ def test_compact_packing_wraps_long_descriptions_without_losing_text():
     content=''.join(page.extract_text() for page in PdfReader(BytesIO(generate_pdf({**header(),'origin_name':'Almeiras','destination_name':'Ferrol'},data,detail=False))).pages)
     assert content.count('CALEFACCIÓN')==5
     for item in data:assert content.count(item['article'])==1
+
+
+@pytest.mark.parametrize('detail,show_images,expected_calls',[(True,True,1),(True,False,0),(False,True,0)])
+def test_interchange_thumbnail_configuration_and_source(staff,monkeypatch,detail,show_images,expected_calls):
+    from PIL import Image
+    from app.models import LabelMovementSetting
+    image=BytesIO();Image.new('RGB',(800,600),'white').save(image,format='PNG')
+    calls=[]
+    def fetch(sku):calls.append(sku);return image.getvalue()
+    monkeypatch.setattr(module,'fetch_product_image',fetch)
+    client,_=staff
+    with SessionLocal() as db:
+        row=db.get(LabelMovementSetting,'INTERCHANGE_ORDER')
+        if row is None:row=LabelMovementSetting(movement_type='INTERCHANGE_ORDER',version=0);db.add(row)
+        row.configuration={'show_images':show_images,'copies':1};db.commit()
+    response=client.post('/api/v1/store/interchange-labels/prepare',json={**body(),'detail':detail,'packing':not detail})
+    assert response.status_code==200,response.text
+    job=response.json()['items'][0]
+    content=client.get(f"/api/v1/store/interchange-labels/queue/{job['id']}/pdf").content
+    assert len(calls)==expected_calls
+    assert (b'/Subtype /Image' in content)==bool(expected_calls)
+
+
+def test_individual_sale_and_interchange_use_same_material_positions_and_pixels():
+    from PIL import Image,ImageDraw
+    from pypdf import PdfReader
+    from app.delivery_label_pdf import generate_pdf as sale_pdf
+    from app.interchange_label_pdf import generate_pdf as interchange_pdf
+    image=BytesIO();source=Image.new('RGB',(800,600),'white')
+    ImageDraw.Draw(source).rectangle((50,50,749,549),fill='gray');source.save(image,format='PNG')
+    item={**lines()[1],'description':'TE LATÓN HEMBRA 1/2 PULGADA'}
+    h={**header(),'origin_name':'Almeiras','destination_name':'Ferrol'}
+    sale={'company_code':1,'year':2026,'series':'AL','document_number':123,
+          'store_name':'Almeiras','store_code':'00','created_at':'2026-12-02',
+          'customer_code':'CLI1','customer_name':'Cliente de prueba',
+          'items':[{'line':1,'sku':item['article'],'description':item['description'],
+                    'supplier_reference':item['supplier_reference'],'quantity':item['served'],'unit':item['unit']}]}
+    image_map={item['article']:image.getvalue()}
+    contents=[sale_pdf([(sale,True,False,{})],image_map),
+              interchange_pdf(h,[item],detail=True,packing=False,thumbnails=image_map)]
+    positions=[]
+    for content in contents:
+        page=PdfReader(BytesIO(content)).pages[0];placed={}
+        def visit(value,cm,tm,font,size):
+            value=value.strip()
+            if value in (item['article'],item['description'],'Ref. proveedor: '+item['supplier_reference']):
+                placed.setdefault(value,(tm[4],tm[5],size))
+        page.extract_text(visitor_text=visit);positions.append(placed)
+        images=[value.get_object() for value in page['/Resources']['/XObject'].values() if value.get_object()['/Subtype']=='/Image']
+        assert len(images)==1 and images[0]['/Width']>=700
+    assert positions[0]==positions[1] and len(positions[0])==3
