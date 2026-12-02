@@ -6,8 +6,8 @@ En **Albaranes y etiquetas → Intercambios**:
 
 1. Busca por almacén autorizado, número de intercambio o movimiento y año.
 2. Marca **Packing**, **Detalle por material** o ambas casillas.
-3. Pulsa **Preparar etiquetas** en el movimiento que quieras imprimir.
-4. Revisa el PDF y pulsa **Imprimir etiquetas**. Elige la impresora, papel **101,6 × 76,2 mm**, escala 100 % y **1 copia**: las copias generales ya están incluidas en el PDF.
+3. Pulsa **Generar PDF** en el movimiento que quieras imprimir.
+4. Pulsa **Abrir PDF para imprimir** y utiliza el icono de impresora del visor. Elige la impresora, papel **101,6 × 76,2 mm**, escala 100 % y **1 copia**: las copias generales ya están incluidas en el PDF.
 
 No hay habilitación ni generación automática por delegación/formato. Las configuraciones antiguas no bloquean la impresión. No se generan trabajos cuando cambia el estado de EXIT. Los permisos de acceso a almacenes/delegaciones se siguen comprobando en cada consulta y al abrir el PDF.
 
@@ -21,7 +21,7 @@ Las copias generales se mantienen en **Parámetros → Etiquetas por movimiento 
 
 Si un artículo sale de KARDEX y SGA, aparece **una sola vez** con tipo **KARDEX / SGA** y la cantidad servida sumada. La solicitada es el total del artículo en el pedido y se toma una vez. Ejemplo: solicitado 12; servido 5 desde Kardex y 3 desde SGA → solicitada 12, servida 8. En movimientos parciales diferentes, la solicitada sigue siendo la del pedido completo; no sumar solicitadas de distintos PDF como pedidos distintos.
 
-Al marcar ambas casillas, primero se imprimen las etiquetas de detalle y después el packing. No utiliza QZ Tray; la impresión física se confirma desde el navegador.
+Al marcar ambas casillas, primero se imprimen las etiquetas de detalle y después el packing. Se utiliza el mismo visor compartido que en albaranes y ubicaciones. No se llama a la impresión directa de un iframe ni se utiliza QZ Tray; la impresión física se confirma desde el visor del PDF.
 
 ## Datos de EXIT
 
