@@ -64,7 +64,7 @@ def packing_page(c,header,rows,index,total):
     text(c,f"Almacén origen: {header['origin']} · Destino: {header['destination']}",4,64,7)
     text(c,f"Solicitud: {date(header['requested_at'])} · Atención: {date(header['prepared_at'])}",4,60.5,6.8)
     text(c,f"Usuario: {header['user_code']} · {header['user_name']}",4,57,7)
-    for x,label,width in ((4,'MATERIAL / DESCRIPCIÓN',43),(48,'PROCEDENCIA',23),(73,'SOL.',12),(86,'SERV.',12)):
+    for x,label,width in ((4,'MATERIAL / DESCRIPCIÓN',43),(48,'TIPO',23),(73,'SOL.',12),(86,'SERV.',12)):
         text(c,label,x,53,6.5,True,width=width)
     y=49.5
     for item,description,reference,height in rows:
