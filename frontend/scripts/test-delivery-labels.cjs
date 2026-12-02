@@ -12,7 +12,7 @@ const root=createRoot(document.getElementById('root')),calls=[];let incompleteLi
 const item={line:7,sku:'03283',description:'TE LATÓN',supplier_reference:'PROV-03283',quantity:10,unit:'PZ',dispatch_delegation:'Almeiras',unit_price:12,discount_pct:5,net_amount:114,total:137.94};
 const note={id:'1:2026~AL~10',number:'2026-AL-10',company_code:1,year:2026,series:'AL',document_number:'10',created_at:'2026-11-27',order_number:'2026~PV~20',order_date:'2026-11-26',customer_code:'CLI',customer_name:'Cliente',store_code:'00',store_name:'Almeiras',items:[item]};
 let prefs={movement:'SALE_DELIVERY',name:'Albaranes de venta',implemented:true,version:0,printer_name:'Zebra usuario',default_printer_name:'Zebra general',default_dpi:300,use_default_printer:false,dpi:203,label_size:'101.6x76.2',copies:1,show_images:true,width_mm:101.6,height_mm:76.2,show_document_images:false};
-const movements=['SALE_ORDER','INTERCHANGE_ORDER','SALE_DELIVERY','PURCHASE_ORDER','PURCHASE_DELIVERY'];
+const movements=['SALE_ORDER','INTERCHANGE_ORDER','SALE_DELIVERY','PURCHASE_ORDER','PURCHASE_DELIVERY','LOCATION'];
 const configs=movements.map(movement=>({...prefs,movement,name:movement,implemented:movement==='SALE_DELIVERY'}));
 global.fetch=async(url,options={})=>{calls.push([String(url),options]);if(String(url).endsWith('/pdf'))return new Response('%PDF-demo',{headers:{'Content-Type':'application/pdf','X-Label-Count':'3','X-Label-Width':'101.6','X-Label-Height':'76.2'}});if(String(url).includes('/preferences')){if(options.body)prefs={...prefs,...JSON.parse(options.body)};return new Response(JSON.stringify(prefs))}if(String(url).includes('/document?'))return new Response(JSON.stringify({document:note,can_view_prices:true,can_view_invoices:true}));if(String(url).includes('/label-settings'))return new Response(JSON.stringify(options.method==='PUT'?{...configs.find(c=>String(url).endsWith(c.movement)),...JSON.parse(options.body),version:1}:{items:configs}));return new Response(JSON.stringify({items:[note],page:1,has_more:true,delegations:[{id:'1:00',company:1,code:'00',name:'Almeiras'}]}))};
 const button=text=>[...document.querySelectorAll('button')].find(b=>b.textContent.startsWith(text));
@@ -66,7 +66,7 @@ const setInput=(el,value)=>{Object.getOwnPropertyDescriptor(dom.window.HTMLInput
  await React.act(async()=>root.render(React.createElement(Settings)));
  assert.equal(document.querySelector('[aria-label="Impresora predeterminada"]'),null);
  assert.doesNotMatch(document.body.textContent,/QZ Tray|Buscar impresoras|Resolución/);
- assert.equal(document.querySelectorAll('[aria-label="Tipo de movimiento para etiquetas"] option').length,5);
+ assert.equal(document.querySelectorAll('[aria-label="Tipo de movimiento para etiquetas"] option').length,6);
  const copies=document.querySelector('[aria-label="Copias por documento"]');assert.equal(copies.value,'1');
  await React.act(async()=>setInput(copies,'2'));
  await React.act(async()=>document.querySelector('[aria-label="Mostrar miniatura en las etiquetas"]').click());

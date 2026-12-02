@@ -18,7 +18,7 @@ import HomeOrders from "./HomeOrders";
 import CustomerAccess, {InitialPassword} from "./CustomerAccess";
 import LoginScreen from "./LoginScreen";
 import QuantityInput from "./QuantityInput";
-import DeliveryLabels from "./DeliveryLabels";
+import DeliveryLabels from "./LabelsWorkspace";
 import LabelSettings from "./LabelSettings";
 import DocumentDetail,{deliveryNoteStateLabel} from "./DocumentDetail";
 import MaterialThumbnail from "./MaterialThumbnail";

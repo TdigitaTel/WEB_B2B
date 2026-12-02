@@ -104,6 +104,8 @@ from .delivery_labels import router as delivery_labels_router
 app.include_router(delivery_labels_router)
 from .label_settings import router as label_settings_router
 app.include_router(label_settings_router)
+from .location_labels import router as location_labels_router
+app.include_router(location_labels_router)
 logger = logging.getLogger(__name__)
 
 @lru_cache(maxsize=2000)
