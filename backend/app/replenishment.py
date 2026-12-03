@@ -475,6 +475,18 @@ def detail(scenario_id:str,result_id:int,consumption_basis:ConsumptionBasis|None
     return {'id':row.id,**quantity_comparison(view),**{key:calculated[key] for key in ('exceptionality','spot_analysis','daily_mean','daily_reference','consumption_basis','daily_sales','daily_median','daily_median_frequency','daily_median_dates','daily_mode_occurrences','daily_modes','daily_mode_frequency','positive_consumption_days','weekly_sales')},'scenario_version':scenario.version,
         'adjustments':[{'created_at':event.created_at,'user_id':event.user_id,'reason':event.reason,'changes':event.changes} for event in history]}
 
+@router.get('/simulations/{scenario_id}/results/{result_id}/delegation-consumption')
+def consumption_by_delegation(scenario_id:str,result_id:int,consumption_basis:ConsumptionBasis|None=None,db:Session=Depends(get_db)):
+    scenario=scenario_or_404(db,scenario_id);row=result_or_404(db,scenario,result_id)
+    view=selected_basis(row.payload,consumption_basis)
+    if view is None:raise HTTPException(409,'Este cálculo no incluye el criterio solicitado. Genera un cálculo nuevo.')
+    source=source_for_result(db,scenario,row)
+    article=next((item for item in source['articles'] if item['sku']==row.sku),None)
+    if not article:raise HTTPException(404,'Artículo ausente en la instantánea')
+    from .replenishment_consumption import delegation_consumption
+    return delegation_consumption(source,article,view,scenario.filters['delegations'])
+
+
 @router.post('/simulations/{scenario_id}/results/{result_id}/recalculate')
 def recalculate(scenario_id:str,result_id:int,body:RecalculateInput,db:Session=Depends(get_db)):
     validate_parameters(body.parameters)

@@ -3,17 +3,20 @@ const {JSDOM}=require('jsdom'),dom=new JSDOM('<div id="root"></div>',{url:'https
 for(const key of ['window','document','HTMLElement','Event','CustomEvent'])global[key]=dom.window[key];global.IS_REACT_ACT_ENVIRONMENT=true;
 for(const ext of ['.ts','.tsx'])require.extensions[ext]=(m,f)=>m._compile(ts.transpileModule(fs.readFileSync(f,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,f);
 require.extensions['.css']=m=>m.exports={};
+dom.window.HTMLDialogElement.prototype.showModal=function(){this.open=true};dom.window.HTMLDialogElement.prototype.close=function(){this.open=false};
 const React=require('react'),{createRoot}=require('react-dom/client'),View=require('../app/Replenishment.tsx').default;
 const calculations={id:'done',consumption_bases:['MEAN','MEDIAN','MODE'],filters:{date_from:'2026-04-01',date_to:'2026-04-30',delegations:['01','02','04','05'],skus:[]},temporary_parameters:{consumption_basis:'MEAN',multiple_mode:'NONE',target_mode:'POINT'},captured_at:'2026-04-30T10:00:00Z'};
-let calls=[],download='';
+let calls=[],download='',comparisonFails=false;
 global.URL.createObjectURL=()=> 'blob:excel';global.URL.revokeObjectURL=()=>{};dom.window.HTMLAnchorElement.prototype.click=function(){download=this.download};
 global.fetch=async(url,options={})=>{calls.push([url,options]);let body;
+ if(comparisonFails&&url.includes('/delegation-consumption?'))return {ok:false,status:503,json:async()=>({detail:'Comparación no disponible temporalmente'})};
  if(url.endsWith('/options'))body={article_limit:1000,server_date:'2026-04-30',delegations:[{code:'00',name:'Almeiras'},{code:'01',name:'San Diego'},{code:'02',name:'Ferrol'},{code:'04',name:'Santiago'},{code:'05',name:'Sanxenxo'}],areas:[],families:[],subfamilies:[],types:[]};
  else if(url.endsWith('/jobs/current'))body={job:null,latest_result:calculations};
- else if(url.includes('/results?')){const query=new URL(url,dom.window.location.href).searchParams;body={items:[],total:0,summary:{articles_analyzed:query.get('delegation')==='02'?2:8,to_replenish:query.get('consumption_basis')==='MEDIAN'?1:4}};}
+ else if(url.includes('/results?')){const query=new URL(url,dom.window.location.href).searchParams;body={items:[{id:42,sku:'TEST-CONSUMO',description:'Material',delegation:'02',unit_type:'UD',monthly_mean:3,stock:0,incoming:0,outgoing:0,inventory_position:0,minimum_stock:1,maximum_stock:5,replenishment_point:3,final_quantity:3,recommendations:[],parameters:{},central_reserve_days:15}],total:1,summary:{articles_analyzed:query.get('delegation')==='02'?2:8,to_replenish:query.get('consumption_basis')==='MEDIAN'?1:4}};}
+ else if(url.includes('/delegation-consumption?'))body={sku:'TEST-CONSUMO',description:'Material',unit:'UD',window_start:'2026-04-01',window_end:'2026-04-30',captured_at:'2026-04-30T10:00:00Z',stock_history_available:false,items:[{delegation:'00',name:'Almeiras',sales_captured:true,gross_sales:3,returns:0,net_consumption:3,monthly_mean:3,days_with_sales:1,observed_days:30,stock:0,available:0,status:'HAS_SALES_NO_AVAILABLE',months:[{month:'2026-04',observed_days:30,consumption:3}]}]};
  else if(url.includes('/export.xlsx?'))return {ok:true,status:200,headers:{get:()=> 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},blob:async()=>new Blob(['excel'])};
  else throw Error('Unexpected '+url);
- return {ok:true,status:200,text:async()=>JSON.stringify(body)};
+ return {ok:true,status:200,text:async()=>JSON.stringify(body),json:async()=>body};
 };
 const root=createRoot(document.getElementById('root')),pause=()=>React.act(async()=>new Promise(resolve=>setTimeout(resolve,230)));
 const query=()=>new URL(calls.filter(c=>c[0].includes('/results?')).at(-1)[0],dom.window.location.href).searchParams;
@@ -28,6 +31,23 @@ const query=()=>new URL(calls.filter(c=>c[0].includes('/results?')).at(-1)[0],do
  assert.equal(query().get('delegation'),'02');assert.equal(query().get('consumption_basis'),'MEAN');
  await React.act(async()=>document.querySelector('input[value=MEDIAN]').click());await pause();
  assert.equal(query().get('delegation'),'02');assert.equal(query().get('consumption_basis'),'MEDIAN');assert.equal(query().get('page'),'1');
+ await React.act(async()=>document.querySelector('[aria-label="Ver consumo por delegación de TEST-CONSUMO"]').click());
+ assert.match(document.querySelector('dialog').textContent,/Almeiras/);
+ assert.match(document.querySelector('dialog').textContent,/no confirma que se perdieran ventas/);
+ const comparisonUrl=calls.find(([url])=>url.includes('/delegation-consumption?'))[0];
+ assert.ok(comparisonUrl.endsWith('/results/42/delegation-consumption?consumption_basis=MEDIAN'));
+ assert.ok(!comparisonUrl.includes('delegation=02'),'The comparison includes all captured branches');
+ await React.act(async()=>document.querySelector('[aria-label="Cerrar consumo por delegación"]').click());
+ assert.equal(document.querySelector('dialog'),null);
+ comparisonFails=true;
+ await React.act(async()=>document.querySelector('[aria-label="Ver consumo por delegación de TEST-CONSUMO"]').click());
+ assert.match(document.querySelector('dialog [role=alert]').textContent,/no disponible temporalmente/);
+ comparisonFails=false;
+ await React.act(async()=>[...document.querySelectorAll('dialog button')].find(button=>button.textContent==='Reintentar').click());
+ assert.match(document.querySelector('dialog').textContent,/Consumo y disponibilidad por delegación/);
+ await React.act(async()=>document.querySelector('[aria-label="Cerrar consumo por delegación"]').click());
+
+
  assert.ok(document.querySelector('[aria-label="Resultado de reposición"] h2').textContent.includes('Mediana'));
  assert.equal(document.querySelector('.repl-metrics b').textContent,'2');
  const coverage=document.querySelector('[aria-label="Atención desde Almeiras"]');
