@@ -30,6 +30,9 @@ services:
       SESSION_IDLE_TIMEOUT_MINUTES: ${SESSION_IDLE_TIMEOUT_MINUTES:-15}
       JWT_SECRET: ${JWT_SECRET:-desarrollo_local_cambiar}
       INTEGRATION_API_KEY: ${INTEGRATION_API_KEY:-}
+      EXIT_API_URL: ${EXIT_API_URL:-https://websuite.bermudezulloa.es:9443/ExitAPI}
+      EXIT_API_USERNAME: ${EXIT_API_USERNAME:-API}
+      EXIT_API_PASSWORD: ${EXIT_API_PASSWORD:-}
       EXIT_PREPARATION_OFFSET_SECONDS: ${EXIT_PREPARATION_OFFSET_SECONDS:-10}
       SHOW_ORDER_STATUS_HISTORY: ${SHOW_ORDER_STATUS_HISTORY:-true}
       SEED_PRODUCTS: ${SEED_PRODUCTS:-15000}
@@ -64,6 +67,17 @@ services:
         condition: service_healthy
     cpus: "${REPLENISHMENT_WORKER_CPUS:-1.0}"
     mem_limit: ${REPLENISHMENT_WORKER_MEMORY:-1536m}
+    restart: unless-stopped
+
+  exit-order-worker:
+    image: webb2b-api:${IMAGE_TAG:-local}
+    command: ["python", "-m", "app.exit_order_worker"]
+    environment: *api-environment
+    extra_hosts:
+      - "websuite.bermudezulloa.es:${EXIT_API_HOST_IP:-192.168.0.101}"
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
   order-email-worker:
