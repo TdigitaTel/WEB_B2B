@@ -21,6 +21,12 @@ const render=endpoint=>root.render(React.createElement(History,{endpoint,unit:'P
  assert.match(document.body.textContent,/2 días con consumo cero excluidos/);
  assert.equal(document.querySelectorAll('.repl-history-metrics .repl-spot-indicator').length,0);
  assert.ok(!document.querySelector('.repl-analysis-details').open);
+ const graph=document.querySelector('.repl-weekly-overview'), metrics=document.querySelector('.repl-stat-values'), extras=document.querySelector('.repl-extra-analysis');
+ assert.ok(graph&&metrics&&extras&&!extras.open);
+ assert.equal(graph.closest('details'),null);assert.equal(metrics.closest('details'),null);
+ assert.ok(graph.compareDocumentPosition(metrics)&dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
+ assert.ok(metrics.compareDocumentPosition(extras)&dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
+
  assert.match(document.body.textContent,/Pico semanal: 20 PZ/);assert.match(document.body.textContent,/criterio elegido: media, mediana o moda/);assert.match(document.body.textContent,/Media diaria de referencia/);assert.match(document.body.textContent,/1,75 PZ/);
  assert.match(document.querySelector('.repl-peak-key').textContent,/Marrón: pico semanal/);
  assert.equal(document.querySelectorAll('svg .repl-week-bar').length,2);
