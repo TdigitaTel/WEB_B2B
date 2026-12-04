@@ -143,18 +143,35 @@ def test_api_timeout_is_saved_without_retry(monkeypatch):
     assert len(calls)==1
 
 
-def test_only_administrator_can_read_api_calls():
+def test_only_named_exit_users_can_manage_api_and_view_logs(monkeypatch):
     from fastapi.testclient import TestClient
     from app.main import app
-    client=TestClient(app)
-    assert client.get('/api/v1/store/exit-api-settings/calls').status_code==401
-    assert client.post('/api/v1/auth/login',json={'email':'operador@bermudez.test','password':'123456'}).status_code==200
-    assert client.get('/api/v1/store/exit-api-settings/calls').status_code==403
-    admin=TestClient(app)
-    assert admin.post('/api/v1/auth/login',json={'email':'admin@bermudez.test','password':'123456'}).status_code==200
-    result=admin.get('/api/v1/store/exit-api-settings/calls')
-    assert result.status_code==200
-    assert any(row['order_number']=='WEB-API-LOG' for row in result.json()['items'])
+    from app.auth import hash_password
+    from app.models import ExitApiSettings, OperatorAccess
+    monkeypatch.setattr(settings, 'exit_api_password', 'test-password')
+    with SessionLocal() as db:
+        for code, role in [('administrador', 'OPERADOR_TIENDA'), ('RPA', 'OPERADOR_TIENDA'), ('admini', 'ADMIN')]:
+            user=User(email=code+'@test.invalid', access_code=code, full_name='Administrador', role=role,
+                      active=True, password_hash=hash_password('password123'))
+            db.add(user); db.flush()
+            db.add(OperatorAccess(user_id=user.id, exit_code=code, permissions={'settings':True}))
+        db.commit()
+    anonymous=TestClient(app)
+    assert anonymous.get('/api/v1/store/exit-api-settings/calls').status_code==401
+    for code, permitted in [('administrador', True), ('RPA', True), ('admini', False)]:
+        client=TestClient(app)
+        assert client.post('/api/v1/auth/login',json={'email':code,'password':'password123'}).status_code==200
+        info=client.get('/api/v1/store/exit-api-settings')
+        assert info.status_code==200 and info.json()['can_manage'] is permitted
+        result=client.put('/api/v1/store/exit-api-settings',json={'enabled':True})
+        assert result.status_code==(200 if permitted else 403),result.text
+        logs=client.get('/api/v1/store/exit-api-settings/calls')
+        assert logs.status_code==(200 if permitted else 403),logs.text
+        if permitted:
+            assert any(row['order_number']=='WEB-API-LOG' for row in logs.json()['items'])
+    with SessionLocal() as db:
+        db.get(ExitApiSettings,1).enabled=False;db.commit()
+
 
 def test_api_rejection_records_response(monkeypatch):
     import httpx
