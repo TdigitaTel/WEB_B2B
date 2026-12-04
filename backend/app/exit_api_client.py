@@ -1,0 +1,66 @@
+"""EXIT sales-order API transport. Does not schedule or retry order creation."""
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from urllib.parse import urlsplit
+import httpx
+
+
+class ExitApiRejected(Exception):
+    """An explicit response refused the order; the caller must review it."""
+
+
+class ExitApiUncertain(Exception):
+    """Creation may have happened. Never retry until the order is reconciled."""
+
+
+@dataclass(frozen=True)
+class ExitOrderIdentity:
+    year: int
+    series: str
+    number: int
+
+
+def order_payload(customer, items, notes='', delivery_date=None):
+    if not customer or not customer.strip():
+        raise ValueError('El cliente EXIT es obligatorio')
+    lines=[]
+    for item in items:
+        code=str(item['sku']).strip()
+        try:quantity=Decimal(str(item['quantity']))
+        except (InvalidOperation,ValueError):raise ValueError('Cantidad no válida') from None
+        if not code or not quantity.is_finite() or quantity<=0:
+            raise ValueError('Cada material debe tener código y cantidad positiva')
+        if quantity!=quantity.to_integral_value():
+            raise ValueError('La API EXIT documentada admite cantidades enteras; revisa las cantidades decimales')
+        lines.append({'codigoArticulo':code,'unidades':int(quantity)})
+    if not lines:raise ValueError('El pedido debe contener materiales')
+    payload={'codigoCliente':customer.strip(),'observaciones':notes,'lineas':lines}
+    if delivery_date:payload['fechaEntrega']=delivery_date.isoformat()
+    return payload
+
+
+def create_order(base_url, username, password, payload, *, transport=None):
+    parsed=urlsplit(base_url)
+    if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError('Configura una dirección HTTPS válida para EXIT')
+    if not username or not password:raise ValueError('Faltan las credenciales de la API EXIT')
+    try:
+        with httpx.Client(auth=(username,password),timeout=20,transport=transport,follow_redirects=False,trust_env=False) as client:
+            response=client.post(base_url.rstrip('/')+'/api/Pedido',json=payload)
+    except httpx.RequestError as exc:
+        raise ExitApiUncertain('No se pudo confirmar la creación en EXIT; comprueba el pedido antes de reintentar') from exc
+    if response.status_code in (400,401,403,404,405,422):
+        raise ExitApiRejected(f'EXIT rechazó la petición (HTTP {response.status_code})')
+    if response.status_code!=200:
+        raise ExitApiUncertain(f'EXIT no confirmó la creación (HTTP {response.status_code}); comprueba el pedido antes de reintentar')
+    try:
+        result=response.json()
+        number=result['pedido'];year=result['ejercicio'];series=result['serie']
+        if isinstance(number,bool) or not isinstance(number,int) or isinstance(year,bool) or not isinstance(year,int) or not isinstance(series,str):raise ValueError()
+    except (ValueError,TypeError,KeyError):
+        raise ExitApiUncertain('EXIT devolvió una respuesta incompleta; comprueba el pedido antes de reintentar') from None
+    if number==0 and year==0 and series=='':
+        raise ExitApiRejected('EXIT indicó que no pudo crear el pedido; revisa el resultado con el proveedor')
+    if number<=0 or year<=0:
+        raise ExitApiUncertain('EXIT devolvió una identificación incompleta; comprueba el pedido antes de reintentar')
+    return ExitOrderIdentity(year,series,number)
