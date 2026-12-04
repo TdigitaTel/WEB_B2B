@@ -30,7 +30,7 @@ def event_for(db, oid):
 def test_timeout_never_reposts_and_stays_out_of_robot_queue(monkeypatch):
     monkeypatch.setattr(settings, 'exit_api_password', 'test')
     calls=[]
-    def uncertain(*args):
+    def uncertain(*args, **kwargs):
         calls.append(1)
         raise ExitApiUncertain('Resultado sin confirmar')
     monkeypatch.setattr(worker, 'create_order', uncertain)
@@ -45,7 +45,7 @@ def test_timeout_never_reposts_and_stays_out_of_robot_queue(monkeypatch):
 
 def test_decimal_is_not_sent(monkeypatch):
     monkeypatch.setattr(settings, 'exit_api_password', 'test')
-    monkeypatch.setattr(worker, 'create_order', lambda *args: (_ for _ in ()).throw(AssertionError('no POST')))
+    monkeypatch.setattr(worker, 'create_order', lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('no POST')))
     oid=make_order('WEB-API-DECIMAL', Decimal('1.5'))
     with SessionLocal() as db:
         assert worker.process_one(db)
@@ -53,7 +53,7 @@ def test_decimal_is_not_sent(monkeypatch):
 
 def test_verified_order_is_bound_and_lines_reconciled(monkeypatch):
     monkeypatch.setattr(settings, 'exit_api_password', 'test')
-    monkeypatch.setattr(worker, 'create_order', lambda *args: ExitOrderIdentity(2026, 'AL', 321))
+    monkeypatch.setattr(worker, 'create_order', lambda *args, **kwargs: ExitOrderIdentity(2026, 'AL', 321))
     record=ExitOrderInput(exit_order_id='2026/AL/321', exit_company_code=0, exit_order_year=2026,
                           exit_series='AL', exit_order_number='321', order_number='EXIT-2026-AL-321',
                           customer_code='CLI00001', company_code=0, store_code='ALM', estado_registro_exit='REGISTRADO',
@@ -92,5 +92,81 @@ def test_new_orders_route_to_api_or_robot(pickup_schedule, classified_catalog):
             event=event_for(db,order.public_id)
             assert order.estado_registro_exit == ('BLOQUEADO' if enabled else 'PENDIENTE')
             assert event.event_type == ('EXIT_API_ORDER' if enabled else 'ORDER_CREATED')
+            event.sync_status = SyncStatus.synced
+            db.commit()
     with SessionLocal() as db:
         db.get(ExitApiSettings,1).enabled=False;db.commit()
+
+def test_api_response_is_saved_and_credentials_removed(monkeypatch):
+    import httpx
+    from app.models import ExitApiCallLog
+    from app.exit_api_client import create_order
+    monkeypatch.setattr(settings, 'exit_api_password', 'secret-test-42')
+    def respond(request):
+        assert request.headers.get('authorization', '').startswith('Basic ')
+        return httpx.Response(200, json={'ejercicio':2026,'serie':'AL','pedido':892,
+                                         'token':'very-private-token','message':'secret-test-42'})
+    monkeypatch.setattr(worker, 'create_order', lambda *args, **kwargs: create_order(*args, transport=httpx.MockTransport(respond), **kwargs))
+    monkeypatch.setattr(worker, 'fetch_exit_orders_live', lambda *args, **kwargs: [])
+    oid=make_order('WEB-API-LOG')
+    with SessionLocal() as db:
+        assert worker.process_one(db)
+        order=db.scalar(select(Order).where(Order.public_id==oid))
+        call=db.scalar(select(ExitApiCallLog).where(ExitApiCallLog.order_id==order.id))
+        assert call.method=='POST' and call.order_number==order.order_number
+        assert call.request_body['codigoCliente']=='CLI00001'
+        assert call.request_body['lineas'][0]['codigoArticulo']=='00042'
+        assert call.response_status==200 and call.state=='RESPUESTA'
+        assert '892' in call.response_body
+        assert 'secret-test-42' not in call.response_body and 'very-private-token' not in call.response_body
+        assert call.response_at is not None
+        assert event_for(db,oid).sync_status==SyncStatus.error
+
+
+def test_api_timeout_is_saved_without_retry(monkeypatch):
+    import httpx
+    from app.models import ExitApiCallLog
+    from app.exit_api_client import create_order
+    monkeypatch.setattr(settings, 'exit_api_password', 'secret-test-42')
+    calls=[]
+    def timeout(request):
+        calls.append(1)
+        raise httpx.ReadTimeout('network detail', request=request)
+    monkeypatch.setattr(worker, 'create_order', lambda *args, **kwargs: create_order(*args, transport=httpx.MockTransport(timeout), **kwargs))
+    oid=make_order('WEB-API-LOG-TIMEOUT')
+    with SessionLocal() as db:
+        assert worker.process_one(db)
+        order=db.scalar(select(Order).where(Order.public_id==oid))
+        call=db.scalar(select(ExitApiCallLog).where(ExitApiCallLog.order_id==order.id))
+        assert call.state=='SIN_RESPUESTA' and call.error=='ReadTimeout' and call.response_status is None
+        assert not worker.process_one(db)
+    assert len(calls)==1
+
+
+def test_only_administrator_can_read_api_calls():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    client=TestClient(app)
+    assert client.get('/api/v1/store/exit-api-settings/calls').status_code==401
+    assert client.post('/api/v1/auth/login',json={'email':'operador@bermudez.test','password':'123456'}).status_code==200
+    assert client.get('/api/v1/store/exit-api-settings/calls').status_code==403
+    admin=TestClient(app)
+    assert admin.post('/api/v1/auth/login',json={'email':'admin@bermudez.test','password':'123456'}).status_code==200
+    result=admin.get('/api/v1/store/exit-api-settings/calls')
+    assert result.status_code==200
+    assert any(row['order_number']=='WEB-API-LOG' for row in result.json()['items'])
+
+def test_api_rejection_records_response(monkeypatch):
+    import httpx
+    from app.models import ExitApiCallLog
+    from app.exit_api_client import create_order
+    monkeypatch.setattr(settings, 'exit_api_password', 'secret-test-42')
+    transport=httpx.MockTransport(lambda request: httpx.Response(401,json={'error':'Credenciales incorrectas'}))
+    monkeypatch.setattr(worker, 'create_order', lambda *args, **kwargs: create_order(*args, transport=transport, **kwargs))
+    oid=make_order('WEB-API-LOG-401')
+    with SessionLocal() as db:
+        assert worker.process_one(db)
+        order=db.scalar(select(Order).where(Order.public_id==oid))
+        call=db.scalar(select(ExitApiCallLog).where(ExitApiCallLog.order_id==order.id))
+        assert call.response_status==401 and 'Credenciales incorrectas' in call.response_body
+        assert order.estado_registro_exit=='BLOQUEADO' and event_for(db,oid).sync_status==SyncStatus.error

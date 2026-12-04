@@ -9,7 +9,8 @@ from .exit_api_client import create_order, order_payload, ExitApiRejected, ExitA
 from .exit_db import fetch_exit_orders_live
 from .exit_order_key import apply_key, record_key
 from .exit_orders import upsert_exit_order
-from .models import IntegrationOutbox, Order, OrderItem, OrderStatusHistory, SyncStatus, User
+from .models import ExitApiCallLog, IntegrationOutbox, Order, OrderItem, OrderStatusHistory, SyncStatus, User
+from .exit_api_log import clean_body, clean_url
 
 log = logging.getLogger(__name__)
 
@@ -54,10 +55,30 @@ def process_one(db):
         event.attempts += 1
         event.sync_status = SyncStatus.error
         event.last_error = 'Envío iniciado; comprueba EXIT antes de volver a enviar.'
+        call = ExitApiCallLog(order_id=order.id, order_number=order.order_number, method='POST',
+                              url=clean_url(settings.exit_api_url.rstrip('/') + '/api/Pedido'),
+                              request_body=clean_body(payload))
+        db.add(call)
         db.commit()
+        def record_response(status, body):
+            call.response_status = status
+            call.response_body = clean_body(body)
+            call.response_at = datetime.now(timezone.utc)
+            call.state = 'RESPUESTA'
+            db.commit()
+        def record_error(error):
+            call.error = error
+            call.response_at = datetime.now(timezone.utc)
+            call.state = 'SIN_RESPUESTA'
+            db.commit()
         try:
-            result = create_order(settings.exit_api_url, settings.exit_api_username, settings.exit_api_password, payload)
+            result = create_order(settings.exit_api_url, settings.exit_api_username, settings.exit_api_password, payload,
+                                  on_response=record_response, on_error=record_error)
         except (ValueError, ExitApiRejected, ExitApiUncertain) as exc:
+            if call.state == 'INICIADA':
+                call.state = 'SIN_ENVIO' if isinstance(exc, ValueError) else 'SIN_RESPUESTA'
+                call.error = type(exc).__name__
+                call.response_at = datetime.now(timezone.utc)
             event.last_error = str(exc)
             order.sync_status = SyncStatus.error
             _note(db, order, f'API EXIT: {exc}')

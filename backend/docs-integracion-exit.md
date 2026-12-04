@@ -23,3 +23,9 @@ La aplicación envía las cantidades enteras documentadas; las cantidades decima
 - Facilitar consulta por empresa, ejercicio, serie y número que devuelva cabecera y líneas completas, precios, impuestos, delegación y estado.
 - Confirmar si existe una clave de idempotencia o una consulta por referencia web para resolver cortes o tiempos de espera sin crear duplicados.
 - Confirmar el significado de todos los códigos de error y de la respuesta exitosa del POST.
+
+## Registro de llamadas
+
+Cada POST se registra antes del envío en la tabla `exit_api_call_log`, junto con el pedido web, la petición, las fechas, el código HTTP y la respuesta o el tipo de error de comunicación. Si el proceso termina durante la llamada, el registro permanece como `INICIADA`, con resultado sin confirmar. Nunca se almacenan las cabeceras de autenticación; se ocultan credenciales en las respuestas y se limitan las respuestas superiores a un millón de caracteres.
+
+Un administrador puede consultar las últimas 100 llamadas en «Parámetros → Pedidos → Integración EXIT → Ver registro». El registro se conserva en la base de datos aunque se elimine el pedido web. La consulta de comprobación posterior se realiza mediante SQL Server, no mediante la API HTTP, y no aparece como llamada HTTP.

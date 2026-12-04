@@ -39,7 +39,7 @@ def order_payload(customer, items, notes='', delivery_date=None):
     return payload
 
 
-def create_order(base_url, username, password, payload, *, transport=None):
+def create_order(base_url, username, password, payload, *, transport=None, on_response=None, on_error=None):
     parsed=urlsplit(base_url)
     if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError('Configura una dirección HTTPS válida para EXIT')
@@ -48,7 +48,11 @@ def create_order(base_url, username, password, payload, *, transport=None):
         with httpx.Client(auth=(username,password),timeout=20,transport=transport,follow_redirects=False,trust_env=False) as client:
             response=client.post(base_url.rstrip('/')+'/api/Pedido',json=payload)
     except httpx.RequestError as exc:
+        if on_error:
+            on_error(type(exc).__name__)
         raise ExitApiUncertain('No se pudo confirmar la creación en EXIT; comprueba el pedido antes de reintentar') from exc
+    if on_response:
+        on_response(response.status_code, response.text)
     if response.status_code in (400,401,403,404,405,422):
         raise ExitApiRejected(f'EXIT rechazó la petición (HTTP {response.status_code})')
     if response.status_code!=200:
