@@ -1,0 +1,25 @@
+# Pedidos web mediante la API EXIT
+
+La configuración «Parámetros → Pedidos → Integración EXIT» viene desactivada. Al activarla, únicamente los pedidos que se envíen después se guardan en la web y pasan automáticamente al procesador de la API. Los pedidos existentes siguen en su circuito original. Los pedidos procesados por API quedan fuera de la consulta `PENDIENTE` del robot.
+
+La aplicación usa HTTP Basic y verifica el certificado TLS. El contenedor resuelve `websuite.bermudezulloa.es` a `192.168.0.101` por defecto. En el archivo privado de configuración del despliegue (no en Git) configurar:
+
+```dotenv
+EXIT_API_URL=https://websuite.bermudezulloa.es:9443/ExitAPI
+EXIT_API_USERNAME=API
+EXIT_API_PASSWORD=<contraseña proporcionada por EXIT>
+EXIT_API_HOST_IP=192.168.0.101
+```
+
+La contraseña debe mantenerse fuera del repositorio y no debe enviarse al navegador. Tras modificarla hay que recrear los contenedores con el procedimiento habitual de despliegue. El procesador `exit-order-worker` comparte las variables de la API.
+
+La aplicación envía las cantidades enteras documentadas; las cantidades decimales quedan para revisión. Si no puede confirmar si el POST creó el pedido, no vuelve a enviarlo ni lo pasa al robot. Si EXIT devuelve un número, se consulta SQL Server para comprobar empresa, cliente, delegación y detalle completo antes de vincularlo. Las incidencias quedan en el historial del pedido; se debe revisar EXIT antes de cualquier gestión manual.
+
+## Consultas pendientes al proveedor
+
+- Confirmar si el POST acepta decimales, cómo indicar el formato de venta y si convierte unidades.
+- Confirmar cómo indicar empresa, delegación, tipo de entrega y dirección, y qué valores aplica si se omiten.
+- Confirmar cómo enviar número web, referencia de cliente y obra en campos estructurados.
+- Facilitar consulta por empresa, ejercicio, serie y número que devuelva cabecera y líneas completas, precios, impuestos, delegación y estado.
+- Confirmar si existe una clave de idempotencia o una consulta por referencia web para resolver cortes o tiempos de espera sin crear duplicados.
+- Confirmar el significado de todos los códigos de error y de la respuesta exitosa del POST.
