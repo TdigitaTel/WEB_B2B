@@ -6,7 +6,7 @@ from app.exit_api_client import ExitApiRejected,ExitApiUncertain,create_order,or
 
 
 def test_payload_preserves_codes_rejects_fraction_and_no_empty_order():
-    assert order_payload(' 001 ',[{'sku':'00042','quantity':Decimal('2.000')}],delivery_date=date(2026,12,10))=={'codigoCliente':'001','observaciones':'','lineas':[{'codigoArticulo':'00042','unidades':2}],'fechaEntrega':'2026-12-10'}
+    assert order_payload(' 001 ',[{'sku':'00042','quantity':Decimal('2.000')}],delivery_date=date(2026,12,10))=={'codigoCliente':'001','observaciones':'','lineas':[{'codigoArticulo':'00042','unidades':2}],'fechaEntrega':'2026-12-10T00:00:00'}
     with pytest.raises(ValueError,match='decimales'):order_payload('1',[{'sku':'1','quantity':Decimal('1.5')}])
     with pytest.raises(ValueError):order_payload('1',[])
 

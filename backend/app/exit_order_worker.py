@@ -2,6 +2,7 @@
 import logging
 import time
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from .config import settings
 from .db import SessionLocal
@@ -13,6 +14,18 @@ from .models import ExitApiCallLog, IntegrationOutbox, Order, OrderItem, OrderSt
 from .exit_api_log import clean_body, clean_url
 
 log = logging.getLogger(__name__)
+
+
+def delivery_date(order, now=None):
+    """Use the scheduled date or the calculated local preparation date."""
+    if order.pickup_date:
+        return order.pickup_date
+    if order.attention_deadline_at:
+        deadline = order.attention_deadline_at
+        if deadline.tzinfo is None:
+            deadline = deadline.replace(tzinfo=timezone.utc)
+        return deadline.astimezone(ZoneInfo('Europe/Madrid')).date()
+    return (now or datetime.now(ZoneInfo('Europe/Madrid'))).astimezone(ZoneInfo('Europe/Madrid')).date()
 
 
 def _note(db, order, message):
@@ -41,7 +54,7 @@ def process_one(db):
                                                         order.notes, f'Delegación solicitada: {order.delegation_code}',
                                                         order.delivery_address] if x)
             payload = order_payload(order.customer_code, [{'sku': item.sku, 'quantity': item.quantity} for item in items],
-                                    observations, order.pickup_date)
+                                    observations, delivery_date(order))
             if not (settings.exit_api_url and settings.exit_api_username and settings.exit_api_password):
                 raise ValueError('Faltan las credenciales de la API EXIT')
         except ValueError as exc:
