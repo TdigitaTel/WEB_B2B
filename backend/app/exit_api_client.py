@@ -35,7 +35,7 @@ def order_payload(customer, items, notes='', delivery_date=None):
         lines.append({'codigoArticulo':code,'unidades':int(quantity)})
     if not lines:raise ValueError('El pedido debe contener materiales')
     payload={'codigoCliente':customer.strip(),'observaciones':notes,'lineas':lines}
-    if delivery_date:payload['fechaEntrega']=delivery_date.isoformat()
+    if delivery_date:payload['fechaEntrega']=delivery_date.isoformat()+'T00:00:00'
     return payload
 
 

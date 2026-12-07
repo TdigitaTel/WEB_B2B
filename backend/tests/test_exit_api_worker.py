@@ -1,3 +1,4 @@
+import pytest
 from datetime import datetime, timezone
 from decimal import Decimal
 from sqlalchemy import select
@@ -143,19 +144,36 @@ def test_api_timeout_is_saved_without_retry(monkeypatch):
     assert len(calls)==1
 
 
-def test_only_named_exit_users_can_manage_api_and_view_logs(monkeypatch):
-    from fastapi.testclient import TestClient
-    from app.main import app
+@pytest.fixture
+def exit_api_accounts():
+    from sqlalchemy import delete
     from app.auth import hash_password
-    from app.models import ExitApiSettings, OperatorAccess
-    monkeypatch.setattr(settings, 'exit_api_password', 'test-password')
+    from app.models import AuditEvent, AuthSession, ExitApiSettings, OperatorAccess
+    ids=[]
     with SessionLocal() as db:
         for code, role in [('administrador', 'OPERADOR_TIENDA'), ('RPA', 'OPERADOR_TIENDA'), ('admini', 'ADMIN')]:
             user=User(email=code+'@test.invalid', access_code=code, full_name='Administrador', role=role,
                       active=True, password_hash=hash_password('password123'))
-            db.add(user); db.flush()
+            db.add(user); db.flush(); ids.append(user.id)
             db.add(OperatorAccess(user_id=user.id, exit_code=code, permissions={'settings':True}))
         db.commit()
+    try:
+        yield
+    finally:
+        with SessionLocal() as db:
+            row=db.get(ExitApiSettings,1)
+            if row:
+                row.enabled=False
+            for model, column in ((AuthSession, AuthSession.user_id), (AuditEvent, AuditEvent.user_id),
+                                  (OperatorAccess, OperatorAccess.user_id), (User, User.id)):
+                db.execute(delete(model).where(column.in_(ids)))
+            db.commit()
+
+
+def test_only_named_exit_users_can_manage_api_and_view_logs(monkeypatch, exit_api_accounts):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    monkeypatch.setattr(settings, 'exit_api_password', 'test-password')
     anonymous=TestClient(app)
     assert anonymous.get('/api/v1/store/exit-api-settings/calls').status_code==401
     for code, permitted in [('administrador', True), ('RPA', True), ('admini', False)]:
@@ -169,8 +187,6 @@ def test_only_named_exit_users_can_manage_api_and_view_logs(monkeypatch):
         assert logs.status_code==(200 if permitted else 403),logs.text
         if permitted:
             assert any(row['order_number']=='WEB-API-LOG' for row in logs.json()['items'])
-    with SessionLocal() as db:
-        db.get(ExitApiSettings,1).enabled=False;db.commit()
 
 
 def test_api_rejection_records_response(monkeypatch):
@@ -187,3 +203,34 @@ def test_api_rejection_records_response(monkeypatch):
         call=db.scalar(select(ExitApiCallLog).where(ExitApiCallLog.order_id==order.id))
         assert call.response_status==401 and 'Credenciales incorrectas' in call.response_body
         assert order.estado_registro_exit=='BLOQUEADO' and event_for(db,oid).sync_status==SyncStatus.error
+
+def test_exit_delivery_date_uses_scheduled_then_local_calculated_then_today():
+    from datetime import date
+    from types import SimpleNamespace
+    now=datetime(2026,12,7,23,30,tzinfo=timezone.utc)
+    order=SimpleNamespace(pickup_date=date(2026,12,15), attention_deadline_at=now)
+    assert worker.delivery_date(order, now)==date(2026,12,15)
+    order.pickup_date=None
+    assert worker.delivery_date(order, now)==date(2026,12,8)
+    order.attention_deadline_at=None
+    assert worker.delivery_date(order, now)==date(2026,12,8)
+
+
+def test_outgoing_order_contains_calculated_delivery_date(monkeypatch):
+    from app.exit_api_client import ExitApiRejected
+    from app.models import ExitApiCallLog
+    monkeypatch.setattr(settings, 'exit_api_password', 'test')
+    sent=[]
+    def reject(*args, **kwargs):
+        sent.append(args[3])
+        raise ExitApiRejected('Rechazado para la prueba')
+    monkeypatch.setattr(worker, 'create_order', reject)
+    oid=make_order('WEB-API-DELIVERY-DATE')
+    with SessionLocal() as db:
+        order=db.scalar(select(Order).where(Order.public_id==oid))
+        order.attention_deadline_at=datetime(2026,12,7,23,30,tzinfo=timezone.utc)
+        db.commit()
+        assert worker.process_one(db)
+        assert sent[0]['fechaEntrega']=='2026-12-08T00:00:00'
+        call=db.scalar(select(ExitApiCallLog).where(ExitApiCallLog.order_id==order.id))
+        assert call.request_body['fechaEntrega']=='2026-12-08T00:00:00'
