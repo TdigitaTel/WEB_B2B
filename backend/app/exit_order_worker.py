@@ -54,7 +54,7 @@ def process_one(db):
                                                         order.notes, f'Delegación solicitada: {order.delegation_code}',
                                                         order.delivery_address] if x)
             payload = order_payload(order.customer_code, [{'sku': item.sku, 'quantity': item.quantity} for item in items],
-                                    observations, delivery_date(order))
+                                    observations, delivery_date(order), delegation=order.delegation_code)
             if not (settings.exit_api_url and settings.exit_api_username and settings.exit_api_password):
                 raise ValueError('Faltan las credenciales de la API EXIT')
         except ValueError as exc:

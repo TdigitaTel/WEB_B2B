@@ -44,13 +44,19 @@ def test_timeout_never_reposts_and_stays_out_of_robot_queue(monkeypatch):
         assert not worker.process_one(db)
     assert len(calls)==1
 
-def test_decimal_is_not_sent(monkeypatch):
+def test_decimal_quantity_is_sent_without_changing_value(monkeypatch):
     monkeypatch.setattr(settings, 'exit_api_password', 'test')
-    monkeypatch.setattr(worker, 'create_order', lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('no POST')))
+    sent=[]
+    def reject(*args, **kwargs):
+        from app.exit_api_client import ExitApiRejected
+        sent.append(args[3])
+        raise ExitApiRejected('Rechazado para la prueba')
+    monkeypatch.setattr(worker, 'create_order', reject)
     oid=make_order('WEB-API-DECIMAL', Decimal('1.5'))
     with SessionLocal() as db:
         assert worker.process_one(db)
-        assert 'decimales' in event_for(db,oid).last_error
+        assert sent[0]['lineas'][0]['unidades'] == 1.5
+        assert event_for(db,oid).sync_status == SyncStatus.error
 
 def test_verified_order_is_bound_and_lines_reconciled(monkeypatch):
     monkeypatch.setattr(settings, 'exit_api_password', 'test')
@@ -116,6 +122,8 @@ def test_api_response_is_saved_and_credentials_removed(monkeypatch):
         call=db.scalar(select(ExitApiCallLog).where(ExitApiCallLog.order_id==order.id))
         assert call.method=='POST' and call.order_number==order.order_number
         assert call.request_body['codigoCliente']=='CLI00001'
+        assert call.request_body['idDelegacion']=='ALM'
+        assert call.request_body['EX_CreadoPideFacil']=='Pedido B2B'
         assert call.request_body['lineas'][0]['codigoArticulo']=='00042'
         assert call.response_status==200 and call.state=='RESPUESTA'
         assert '892' in call.response_body
