@@ -21,9 +21,11 @@ class ExitOrderIdentity:
     number: int
 
 
-def order_payload(customer, items, notes='', delivery_date=None):
+def order_payload(customer, items, notes='', delivery_date=None, *, delegation):
     if not customer or not customer.strip():
         raise ValueError('El cliente EXIT es obligatorio')
+    if not isinstance(delegation, str) or not delegation.strip():
+        raise ValueError('La delegación EXIT es obligatoria')
     lines=[]
     for item in items:
         code=str(item['sku']).strip()
@@ -39,7 +41,7 @@ def order_payload(customer, items, notes='', delivery_date=None):
                 raise ValueError('La cantidad no se puede enviar a EXIT sin perder precisión')
         lines.append({'codigoArticulo':code,'unidades':units})
     if not lines:raise ValueError('El pedido debe contener materiales')
-    payload={'codigoCliente':customer.strip(),'observaciones':notes,'lineas':lines}
+    payload={'codigoCliente':customer.strip(),'idDelegacion':delegation.strip(),'EX_CreadoPideFacil':'Pedido B2B','observaciones':notes,'lineas':lines}
     if delivery_date:payload['fechaEntrega']=delivery_date.isoformat()+'T00:00:00'
     return payload
 

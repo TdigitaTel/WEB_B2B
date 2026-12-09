@@ -122,6 +122,8 @@ def test_api_response_is_saved_and_credentials_removed(monkeypatch):
         call=db.scalar(select(ExitApiCallLog).where(ExitApiCallLog.order_id==order.id))
         assert call.method=='POST' and call.order_number==order.order_number
         assert call.request_body['codigoCliente']=='CLI00001'
+        assert call.request_body['idDelegacion']=='ALM'
+        assert call.request_body['EX_CreadoPideFacil']=='Pedido B2B'
         assert call.request_body['lineas'][0]['codigoArticulo']=='00042'
         assert call.response_status==200 and call.state=='RESPUESTA'
         assert '892' in call.response_body
