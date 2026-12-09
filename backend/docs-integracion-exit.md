@@ -13,11 +13,13 @@ EXIT_API_HOST_IP=192.168.0.101
 
 La contraseña debe mantenerse fuera del repositorio y no debe enviarse al navegador. Tras modificarla hay que recrear los contenedores con el procedimiento habitual de despliegue. El procesador `exit-order-worker` comparte las variables de la API.
 
-La aplicación envía las cantidades enteras documentadas; las cantidades decimales quedan para revisión. Si no puede confirmar si el POST creó el pedido, no vuelve a enviarlo ni lo pasa al robot. Si EXIT devuelve un número, se consulta SQL Server para comprobar empresa, cliente, delegación y detalle completo antes de vincularlo. Las incidencias quedan en el historial del pedido; se debe revisar EXIT antes de cualquier gestión manual.
+La aplicación envía cantidades enteras y decimales como números JSON, con punto decimal cuando corresponde, según la confirmación del proveedor. Si no puede confirmar si el POST creó el pedido, no vuelve a enviarlo ni lo pasa al robot. Si EXIT devuelve un número, se consulta SQL Server para comprobar empresa, cliente, delegación y detalle completo antes de vincularlo. Las incidencias quedan en el historial del pedido; se debe revisar EXIT antes de cualquier gestión manual.
+
+El proveedor ha confirmado que EXIT aplica precios, descuentos e impuestos de la ficha del cliente, y que `fechaEntrega` es la fecha prevista de entrega. También ha indicado que utiliza `iddelegación` y `EX_CreadoPideFacil`; antes de enviarlos se debe confirmar su nombre exacto en JSON, tipo y valores válidos, porque todavía no figuran en Swagger. La dirección que utiliza EXIT procede de la ficha del cliente; falta confirmar cómo indicar la modalidad y, si se necesita, otra dirección existente en la tabla de direcciones.
 
 ## Consultas pendientes al proveedor
 
-- Confirmar si el POST acepta decimales, cómo indicar el formato de venta y si convierte unidades.
+- Confirmar cómo indicar el formato de venta y si EXIT convierte unidades.
 - Confirmar cómo indicar empresa, delegación, tipo de entrega y dirección, y qué valores aplica si se omiten.
 - Confirmar cómo enviar número web, referencia de cliente y obra en campos estructurados.
 - Facilitar consulta por empresa, ejercicio, serie y número que devuelva cabecera y líneas completas, precios, impuestos, delegación y estado.

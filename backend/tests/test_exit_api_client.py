@@ -7,7 +7,8 @@ from app.exit_api_client import ExitApiRejected,ExitApiUncertain,create_order,or
 
 def test_payload_preserves_codes_rejects_fraction_and_no_empty_order():
     assert order_payload(' 001 ',[{'sku':'00042','quantity':Decimal('2.000')}],delivery_date=date(2026,12,10))=={'codigoCliente':'001','observaciones':'','lineas':[{'codigoArticulo':'00042','unidades':2}],'fechaEntrega':'2026-12-10T00:00:00'}
-    with pytest.raises(ValueError,match='decimales'):order_payload('1',[{'sku':'1','quantity':Decimal('1.5')}])
+    assert order_payload('1',[{'sku':'1','quantity':Decimal('2.5')}])['lineas'][0]['unidades']==2.5
+    with pytest.raises(ValueError,match='precisión'):order_payload('1',[{'sku':'1','quantity':Decimal('0.1234567890123456789')}])
     with pytest.raises(ValueError):order_payload('1',[])
 
 
@@ -33,3 +34,11 @@ def test_timeout_is_uncertain_not_retried():
     def timeout(request):calls.append(request);raise httpx.ReadTimeout('timeout',request=request)
     with pytest.raises(ExitApiUncertain):create_order('https://example.test','API','private',{},transport=httpx.MockTransport(timeout))
     assert len(calls)==1
+
+
+def test_decimal_is_sent_as_json_number_with_dot():
+    def respond(request):
+        assert b'"unidades":2.5' in request.content
+        return httpx.Response(200,json={'ejercicio':2026,'serie':'PV','pedido':123})
+    payload=order_payload('001',[{'sku':'TUBO','quantity':Decimal('2.500')}])
+    create_order('https://example.test/ExitAPI','API','private',payload,transport=httpx.MockTransport(respond))

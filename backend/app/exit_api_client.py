@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
+import math
 import httpx
 
 
@@ -30,9 +31,13 @@ def order_payload(customer, items, notes='', delivery_date=None):
         except (InvalidOperation,ValueError):raise ValueError('Cantidad no válida') from None
         if not code or not quantity.is_finite() or quantity<=0:
             raise ValueError('Cada material debe tener código y cantidad positiva')
-        if quantity!=quantity.to_integral_value():
-            raise ValueError('La API EXIT documentada admite cantidades enteras; revisa las cantidades decimales')
-        lines.append({'codigoArticulo':code,'unidades':int(quantity)})
+        if quantity == quantity.to_integral_value():
+            units = int(quantity)
+        else:
+            units = float(quantity)
+            if not math.isfinite(units) or Decimal(str(units)) != quantity:
+                raise ValueError('La cantidad no se puede enviar a EXIT sin perder precisión')
+        lines.append({'codigoArticulo':code,'unidades':units})
     if not lines:raise ValueError('El pedido debe contener materiales')
     payload={'codigoCliente':customer.strip(),'observaciones':notes,'lineas':lines}
     if delivery_date:payload['fechaEntrega']=delivery_date.isoformat()+'T00:00:00'
