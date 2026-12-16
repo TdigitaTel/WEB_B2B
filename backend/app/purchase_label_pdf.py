@@ -22,7 +22,7 @@ def order_reference(note):
 
 
 def pages(lines):
-    items=[{**line,'article':line['sku'], 'annotation':'Ref. proveedor: '+(line.get('supplier_reference') or '—'),
+    items=[{**line,'article':line['sku'], 'annotation':'Ref. proveedor: '+(line.get('supplier_reference') or '—') + ((' · Alm. '+line['warehouse']) if line.get('warehouse') else ''),
             'cells':[(73,number(line['quantity']),12,7),(86,line.get('unit') or 'UD',12,7)]} for line in lines]
     return packing_rows(items)
 
@@ -40,13 +40,15 @@ def generate_pdf(jobs, thumbnails=None, *, copies=1, height_mm=76.2, show_images
     c.setTitle('Etiquetas de albaranes de compra')
     for note,detail,packing in jobs:
         doc=document_reference(note);order=order_reference(note)
-        location=f"Recepción: {delegation_name(note['delegation_name'])} · Alm. {note['warehouse']}"
+        location='Recepción: '+delegation_name(note['delegation_name'])
         supplier=f"PROVEEDOR: {note['supplier_code']} · {note['supplier_name']}"
         if detail:
             for index,line in enumerate(note['items']):
                 for _ in range(copies):
                     detail_heading(c,'DETALLE DE COMPRA',index+1,len(note['items']),text)
-                    text(c,location,4,68.5,7,True,width=67)
+                    warehouse=line.get('warehouse') if 'warehouse' in line else note['warehouse']
+                    text(c,location,4,68.5,7,True,width=42)
+                    text(c,'Alm. '+(warehouse or 'No informado'),48,68.5,6.5,True,width=23)
                     text(c,'Ubicación: NONE',72,68.5,6.5,True,width=25.6)
                     text(c,'Albarán: '+date_text(note.get('date')),4,65,6.5)
                     detail_material(c,{**line,'article':line['sku']},thumbnails.get(line['sku']),show_images,text,label_image)
@@ -63,7 +65,8 @@ def generate_pdf(jobs, thumbnails=None, *, copies=1, height_mm=76.2, show_images
                 for index,rows in enumerate(sheets):
                     text(c,'PACKING DE COMPRA',4,72,9,True,width=75)
                     text(c,f'{index+1}/{len(sheets)}',85,72,7,width=12)
-                    text(c,location,4,68.5,6.5,True,width=67)
+                    text(c,location,4,68.5,6.5,True,width=42)
+                    text(c,'Alm. '+note['warehouse'],48,68.5,6.5,True,width=23)
                     text(c,'Ubicación: NONE',72,68.5,6.5,True,width=25.6)
                     text(c,supplier+' · '+date_text(note.get('date')),4,65,6.5)
                     packing_table(c,rows,text,((4,'MATERIAL / DESCRIPCIÓN',66),(73,'CANT.',12),(86,'UD.',12)))
