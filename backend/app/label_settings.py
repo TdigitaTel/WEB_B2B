@@ -39,7 +39,7 @@ def movement_config(db, movement):
     if movement=='INTERCHANGE_ORDER':values['label_size']='101.6x76.2'
     width,height = SIZES[values['label_size']]
     return {**values, 'movement':movement, 'name':MOVEMENTS[movement], 'version':row.version if row else 0,
-            'width_mm':width, 'height_mm':height, 'implemented':movement in {'SALE_DELIVERY','LOCATION','INTERCHANGE_ORDER'}}
+            'width_mm':width, 'height_mm':height, 'implemented':movement in {'SALE_DELIVERY','LOCATION','INTERCHANGE_ORDER','PURCHASE_DELIVERY'}}
 
 
 def user_config(db, user, movement='SALE_DELIVERY'):
