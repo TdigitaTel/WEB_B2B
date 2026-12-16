@@ -28,7 +28,7 @@ def pages(lines):
 
 
 def page_count(lines, detail, packing):
-    return (len(lines) if detail else 0)+(len(pages(lines)) if packing else 0)
+    return (sum(line.get('_labels',1) for line in lines) if detail else 0)+(len(pages(lines)) if packing else 0)
 
 
 def generate_pdf(jobs, thumbnails=None, *, copies=1, height_mm=76.2, show_images=True):
@@ -44,7 +44,7 @@ def generate_pdf(jobs, thumbnails=None, *, copies=1, height_mm=76.2, show_images
         supplier=f"PROVEEDOR: {note['supplier_code']} · {note['supplier_name']}"
         if detail:
             for index,line in enumerate(note['items']):
-                for _ in range(copies):
+                for _ in range(copies*line.get('_labels',1)):
                     detail_heading(c,'DETALLE DE COMPRA',index+1,len(note['items']),text)
                     warehouse=line.get('warehouse') if 'warehouse' in line else note['warehouse']
                     text(c,location,4,68.5,7,True,width=42)
@@ -52,7 +52,7 @@ def generate_pdf(jobs, thumbnails=None, *, copies=1, height_mm=76.2, show_images
                     text(c,'Ubicación: NONE',72,68.5,6.5,True,width=25.6)
                     text(c,'Albarán: '+date_text(note.get('date')),4,65,6.5)
                     detail_material(c,{**line,'article':line['sku']},thumbnails.get(line['sku']),show_images,text,label_image)
-                    text(c,f"Cantidad: {number(line['quantity'])} {line.get('unit') or 'UD'}",4,40,9,True)
+                    text(c,f"Cantidad: {number(1 if line.get('_per_unit') else line['quantity'])} {line.get('unit') or 'UD'}",4,40,9,True)
                     text(c,supplier,4,35,7,True,align='center')
                     barcode(c,line['sku'],26,line['sku'],height=6)
                     if order:barcode(c,f"PC{note['company']}/{order}",15.5,'PEDIDO '+order,height=5.5)

@@ -113,3 +113,26 @@ def test_warehouses_follow_each_line_and_missing_value_is_not_guessed(monkeypatc
     assert 'Alm. 00' in pages[0].extract_text()
     assert 'Alm. 99' in pages[1].extract_text()
     assert 'Alm. No informado' in pages[2].extract_text()
+
+def test_purchase_modes_and_kardex_preserve_packing(monkeypatch):
+    from app import label_article_rules as rules
+    seat=SimpleNamespace(company=1,code='00',name='Almeiras',id='1:00')
+    monkeypatch.setattr(purchase_labels,'scoped_delegations',lambda *args:[seat])
+    def fetch(allowed,**kwargs):
+        value=note();value['items']=value['items'][:3]
+        for item,qty in zip(value['items'],(3,5,2)):item['quantity']=qty
+        return [value]
+    monkeypatch.setattr(source,'fetch_receipts',fetch)
+    monkeypatch.setattr(purchase_labels,'user_config',lambda *args:{'copies':1,'height_mm':76.2,'width_mm':101.6,'show_images':False})
+    monkeypatch.setattr(rules,'modes_for',lambda db,skus:{'00001':'UNIT','00002':'NONE'})
+    monkeypatch.setattr(rules,'fetch_kardex_flags',lambda company,skus:{sku:(-1 if sku=='00003' else 0) for sku in skus})
+    client=TestClient(app);assert client.post('/api/v1/auth/login',json={'email':'admin@bermudez.test','password':'123456'}).status_code==200
+    doc={'company':1,'year':2026,'series':'AC','number':123,'detail':True,'packing':True}
+    response=client.post('/api/v1/store/purchase-labels/pdf',json={'documents':[doc]})
+    assert response.status_code==200,response.text
+    pages=PdfReader(BytesIO(response.content)).pages
+    assert len(pages)==4
+    assert 'Cantidad: 1 UD' in pages[0].extract_text()
+    assert all(sku in pages[-1].extract_text() for sku in ('00001','00002','00003'))
+    response=client.post('/api/v1/store/purchase-labels/pdf',json={'documents':[doc],'include_kardex':True})
+    assert response.status_code==200 and len(PdfReader(BytesIO(response.content)).pages)==5

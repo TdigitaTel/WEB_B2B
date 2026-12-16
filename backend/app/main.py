@@ -109,6 +109,8 @@ app.include_router(purchase_labels_router)
 from .interchange_labels import router as interchange_labels_router
 app.include_router(interchange_labels_router)
 from .label_settings import router as label_settings_router
+from .label_article_rules import router as label_article_rules_router
+app.include_router(label_article_rules_router)
 app.include_router(label_settings_router)
 from .location_labels import router as location_labels_router
 app.include_router(location_labels_router)

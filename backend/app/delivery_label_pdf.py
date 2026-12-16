@@ -157,7 +157,7 @@ def generate_pdf(jobs, thumbnails=None, *, height_mm=76.2, show_images=True, pac
             for item in note['items']:
                 copies = quantities.get(item['line'], 1)
                 for n in range(copies):
-                    detail_page(c, note, item, n+1, copies, thumbnails.get(item['sku']),show_images=show_images)
+                    detail_page(c, note, {**item, 'quantity':1} if item.get('_per_unit') else item, n+1, copies, thumbnails.get(item['sku']),show_images=show_images)
         if packing:
             pages = packing_pages(note['items'],note.get('store_name'))
             for copy in range(packing_copies):

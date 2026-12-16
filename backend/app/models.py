@@ -879,6 +879,14 @@ class LabelPrinterPreference(Base, TimestampMixin):
     dpi: Mapped[int] = mapped_column(Integer, default=203)
 
 
+class LabelArticleRule(Base, TimestampMixin):
+    __tablename__ = "label_article_rules"
+    scope: Mapped[str] = mapped_column(String(10), primary_key=True)
+    scope_key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(10), nullable=False)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
 class LabelMovementSetting(Base, TimestampMixin):
     __tablename__ = 'label_movement_settings'
     movement_type: Mapped[str] = mapped_column(String(40), primary_key=True)

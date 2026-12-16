@@ -37,6 +37,8 @@ def exit_erp_stub(monkeypatch):
     from sqlalchemy import select
 
     from app import main as main_module
+    from app import label_article_rules
+    monkeypatch.setattr(label_article_rules, 'fetch_kardex_flags', lambda company, skus: {sku:0 for sku in skus})
     from app import delegations as delegation_module
     from app import exit_orders as exit_orders_module
     from app.delegations import Delegation
