@@ -17,8 +17,18 @@ operator=require_roles('ADMIN','OPERADOR_TIENDA')
 logger=logging.getLogger(__name__)
 
 
+@router.get('/options')
+def options(user:User=Depends(operator),db=Depends(get_db)):
+    try:
+        seats=scoped_delegations(user,db)
+        return {'delegations':[{'id':d.id,'code':d.code,'name':d.name} for d in seats]}
+    except Exception as exc:
+        logger.exception('Error consultando delegaciones autorizadas para compras')
+        raise HTTPException(503,'No se pudieron consultar tus delegaciones autorizadas') from exc
+
+
 @router.get('')
-def listing(number:str=Query('',max_length=100),date_from:date|None=None,date_to:date|None=None,
+def listing(number:str=Query('',max_length=100),supplier:str=Query('',max_length=200),date_from:date|None=None,date_to:date|None=None,
             delegation:str=Query('',max_length=80),page:int=Query(1,ge=1,le=10000),
             user:User=Depends(operator),db=Depends(get_db)):
     if date_from and date_to and date_from>date_to:raise HTTPException(422,'La fecha desde no puede ser posterior a hasta')
@@ -26,7 +36,7 @@ def listing(number:str=Query('',max_length=100),date_from:date|None=None,date_to
         seats=scoped_delegations(user,db)
         allowed=[(d.company,d.code) for d in seats if not delegation or delegation==d.id]
         if delegation and not allowed:raise HTTPException(403,'Delegación no autorizada')
-        rows=source.fetch_receipts(allowed,number=number,date_from=date_from,date_to=date_to,offset=(page-1)*25,limit=26)
+        rows=source.fetch_receipts(allowed,number=number,supplier=supplier,date_from=date_from,date_to=date_to,offset=(page-1)*25,limit=26)
         names={(d.company,d.code):d.name for d in seats}
         for row in rows:row['delegation_name']=names.get((row['company'],row['delegation']),'')
         return {'items':rows[:25],'page':page,'has_more':len(rows)>25,
