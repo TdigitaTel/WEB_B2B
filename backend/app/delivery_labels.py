@@ -14,6 +14,7 @@ from .erp_db import fetch_customer_delivery_notes, fetch_product_image
 from .label_images import load_images
 from .delivery_label_pdf import generate_pdf, packing_page_count
 from .label_settings import user_config
+from . import label_article_rules
 from .account_permissions import effective_permissions
 
 router = APIRouter(prefix='/api/v1/store/delivery-labels', tags=['Albaranes y etiquetas'])
@@ -46,6 +47,7 @@ class DocumentIn(BaseModel):
 
 
 class PrintIn(BaseModel):
+    include_kardex: bool = False
     model_config = ConfigDict(extra='forbid')
     documents: list[DocumentIn] = Field(min_length=1, max_length=20)
 
@@ -140,10 +142,11 @@ def print_labels(data: PrintIn, user: User = Depends(operator), db=Depends(get_d
                 raise HTTPException(422, 'Albarán repetido en la selección')
             identities.add(identity)
             note=scoped_document(db,user,identity)
-            quantities={item['line']:copies for item in note['items']}
-            count=len(note['items']) if job.detail else 0
-            count+=packing_page_count(note['items'],note.get('store_name')) if job.packing else 0
-            total+=count*copies
+            if job.detail:
+                label_article_rules.annotate(db,note['company_code'],note['items'],sku_key='sku',quantity_key='quantity',include_kardex=data.include_kardex)
+            quantities={item['line']:copies*item.get('_labels',1) for item in note['items']}
+            total+=sum(quantities.values()) if job.detail else 0
+            total+=(packing_page_count(note['items'],note.get('store_name'))*copies) if job.packing else 0
             if total > 500:
                 raise HTTPException(422, 'Selecciona como máximo 500 etiquetas por impresión')
             jobs.append((note, job.detail, job.packing, quantities))
@@ -152,7 +155,7 @@ def print_labels(data: PrintIn, user: User = Depends(operator), db=Depends(get_d
         skus=(item['sku'] for note,detail,_,quantities in jobs if detail for item in note['items'] if quantities.get(item['line'],1))
         thumbnails=load_images(db,skus,fetch_product_image) if config['show_images'] else {}
         pdf = generate_pdf(jobs, thumbnails, height_mm=config['height_mm'], show_images=config['show_images'], packing_copies=copies)
-        audit(db, user, 'DELIVERY_LABELS_GENERATED', 'DELIVERY_NOTES', None, {'documents': [list(i) for i in sorted(identities)], 'labels': total,'configuration':config})
+        audit(db, user, 'DELIVERY_LABELS_GENERATED', 'DELIVERY_NOTES', None, {'documents': [list(i) for i in sorted(identities)], 'labels': total,'configuration':config,'include_kardex':data.include_kardex})
         db.commit()
     except HTTPException:
         raise

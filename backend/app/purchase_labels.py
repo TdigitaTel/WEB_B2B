@@ -11,6 +11,7 @@ from .label_images import load_images
 from .label_settings import user_config
 from .purchase_label_pdf import generate_pdf,page_count
 from . import purchase_label_source as source
+from . import label_article_rules
 
 router=APIRouter(prefix='/api/v1/store/purchase-labels',tags=['Etiquetas de compra'])
 operator=require_roles('ADMIN','OPERADOR_TIENDA')
@@ -61,12 +62,14 @@ def print_labels(data:PrintIn,user:User=Depends(operator),db=Depends(get_db)):
             if len(rows)!=1:raise HTTPException(404,'Albarán no encontrado o fuera de tus delegaciones autorizadas')
             note=rows[0];note['delegation_name']=names.get((note['company'],note['delegation']),'')
             if not note['items']:raise HTTPException(422,'El albarán no tiene materiales imprimibles')
+            if job.detail:label_article_rules.annotate(db,note['company'],note['items'],sku_key='sku',quantity_key='quantity',include_kardex=data.include_kardex)
             total+=page_count(note['items'],job.detail,job.packing)*copies
             if total>500:raise HTTPException(422,'Selecciona como máximo 500 etiquetas por impresión')
             jobs.append((note,job.detail,job.packing))
+        if not total:raise HTTPException(422,'No hay etiquetas individuales; selecciona packing o revisa las reglas')
         images=load_images(db,(line['sku'] for note,detail,_ in jobs if detail for line in note['items']),fetch_product_image) if config['show_images'] else {}
         pdf=generate_pdf(jobs,images,copies=copies,height_mm=config['height_mm'],show_images=config['show_images'])
-        audit(db,user,'PURCHASE_LABELS_GENERATED','PURCHASE_RECEIPTS',None,{'documents':[list(i) for i in sorted(identities)],'labels':total})
+        audit(db,user,'PURCHASE_LABELS_GENERATED','PURCHASE_RECEIPTS',None,{'documents':[list(i) for i in sorted(identities)],'labels':total,'include_kardex':data.include_kardex})
         db.commit()
         return Response(pdf,media_type='application/pdf',headers={'Content-Disposition':'inline; filename="etiquetas-compras.pdf"','Cache-Control':'no-store','X-Label-Count':str(total),'X-Label-Width':str(config['width_mm']),'X-Label-Height':str(config['height_mm'])})
     except HTTPException:raise

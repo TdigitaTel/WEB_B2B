@@ -25,7 +25,7 @@ const button=text=>[...document.querySelectorAll('button')].find(b=>b.textConten
  assert.ok(calls.some(([url])=>url.includes('kind=order')));
  await React.act(async()=>button('Generar PDF').click());
  const payload=JSON.parse(calls.find(([url])=>url.endsWith('/prepare'))[1].body);
- assert.deepEqual(payload,{company:1,warehouse:'00',year:2026,movement:10914,movement_series:'',detail:true,packing:true});
+ assert.deepEqual(payload,{company:1,warehouse:'00',year:2026,movement:10914,movement_series:'',detail:true,packing:true,include_kardex:false});
  const frame=document.querySelector('iframe');assert.ok(frame);
  const link=[...document.querySelectorAll('a')].find(a=>a.textContent==='Abrir PDF para imprimir');
  assert.ok(link);assert.equal(link.target,'_blank');assert.equal(link.getAttribute('href'),'blob:interchange');
@@ -33,6 +33,10 @@ const button=text=>[...document.querySelectorAll('button')].find(b=>b.textConten
  assert.equal(button('Imprimir etiquetas'),undefined);
  assert.match(document.body.textContent,/Selecciona la impresora/);
  assert.ok([...document.querySelectorAll('a')].some(a=>a.download==='etiquetas-intercambio.pdf'));
+ const includeKardex=[...document.querySelectorAll('label')].find(l=>l.textContent.includes('Incluir Kardex')).querySelector('input');
+ await React.act(async()=>includeKardex.click());
+ await React.act(async()=>button('Generar PDF').click());
+ assert.equal(JSON.parse(calls.filter(([url])=>url.endsWith('/prepare')).at(-1)[1].body).include_kardex,true);
  const detailBox=document.querySelector('[aria-label="Detalle por material de intercambio"]');
  await React.act(async()=>detailBox.click());
  await React.act(async()=>button('Generar PDF').click());

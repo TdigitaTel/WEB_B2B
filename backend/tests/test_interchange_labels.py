@@ -328,3 +328,15 @@ def test_individual_sale_and_interchange_use_same_material_positions_and_pixels(
         images=[value.get_object() for value in page['/Resources']['/XObject'].values() if value.get_object()['/Subtype']=='/Image']
         assert len(images)==1 and images[0]['/Width']>=700
     assert positions[0]==positions[1] and len(positions[0])==3
+
+def test_interchange_kardex_exclusion_preserves_packing(staff,monkeypatch):
+    from app import label_article_rules as rules
+    from pypdf import PdfReader
+    client,_=staff
+    monkeypatch.setattr(rules,'fetch_kardex_flags',lambda company,skus:{sku:-1 for sku in skus})
+    result=client.post('/api/v1/store/interchange-labels/prepare',json=body()).json()['items'][0]
+    assert result['status']=='PENDING' and result['label_count']==1
+    pdf=client.get('/api/v1/store/interchange-labels/queue/'+result['id']+'/pdf')
+    assert '03283' in PdfReader(BytesIO(pdf.content)).pages[0].extract_text()
+    result=client.post('/api/v1/store/interchange-labels/prepare',json=body(include_kardex=True)).json()['items'][0]
+    assert result['status']=='PENDING' and result['label_count']==2
