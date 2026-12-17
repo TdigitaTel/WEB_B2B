@@ -9,9 +9,15 @@ from app.db import SessionLocal
 from app.models import LabelArticleRule,MaterialArea,MaterialFamily,Product
 from app import label_article_rules as rules
 from app.label_article_rules import fetch_kardex_flags as real_fetch_kardex_flags
+from app.label_article_rules import kardex_exclusion_enabled as real_kardex_exclusion_enabled
 from app.purchase_label_pdf import generate_pdf,page_count
 
 bootstrap()
+
+@pytest.fixture(autouse=True)
+def default_exclusion(monkeypatch):
+    monkeypatch.setattr(rules,'kardex_exclusion_enabled',lambda db:True)
+
 
 
 def test_family_rules_apply_to_materials_and_specific_rule_wins():
@@ -102,3 +108,46 @@ def test_no_individual_label_rule_needs_no_kardex_lookup(monkeypatch):
     items=[{'sku':'C','quantity':3}]
     rules.annotate(None,1,items,sku_key='sku',quantity_key='quantity')
     assert items[0]['_labels']==0
+
+def test_global_kardex_setting_and_one_time_override(monkeypatch):
+    from fastapi.testclient import TestClient
+    from sqlalchemy import delete
+    from app.main import app
+    from app.models import LabelArticleSettings,AuditEvent
+    monkeypatch.setattr(rules,'kardex_exclusion_enabled',real_kardex_exclusion_enabled)
+    monkeypatch.setattr(rules,'modes_for',lambda db,skus:{'K':'LINE','N':'NONE'})
+    lookups=[]
+    def flags(company,skus):lookups.append(1);return {sku:-1 for sku in skus}
+    monkeypatch.setattr(rules,'fetch_kardex_flags',flags)
+    client=TestClient(app);assert client.post('/api/v1/auth/login',json={'email':'admin@bermudez.test','password':'123456'}).status_code==200
+    path='/api/v1/store/label-settings/article-rules/configuration'
+    with SessionLocal() as db:
+        old=db.get(LabelArticleSettings,1)
+        before=(old.exclude_kardex,old.updated_by) if old else None
+        if old:db.delete(old);db.commit()
+    try:
+        assert client.get(path).json()['exclude_kardex'] is True
+        with SessionLocal() as db:
+            items=[{'sku':'K','quantity':1},{'sku':'N','quantity':1}]
+            rules.annotate(db,1,items,sku_key='sku',quantity_key='quantity')
+            assert [item['_labels'] for item in items]==[0,0] and len(lookups)==1
+            rules.annotate(db,1,items,sku_key='sku',quantity_key='quantity',include_kardex=True)
+            assert [item['_labels'] for item in items]==[1,0] and len(lookups)==1
+        assert client.put(path,json={'exclude_kardex':False}).status_code==200
+        assert client.get(path).json()['exclude_kardex'] is False
+        with SessionLocal() as db:
+            items=[{'sku':'K','quantity':1},{'sku':'N','quantity':1}]
+            rules.annotate(db,1,items,sku_key='sku',quantity_key='quantity')
+            assert [item['_labels'] for item in items]==[1,0] and len(lookups)==1
+        assert client.put(path,json={'exclude_kardex':'no'}).status_code==422
+        assert client.put(path,json={'exclude_kardex':True}).status_code==200
+    finally:
+        with SessionLocal() as db:
+            row=db.get(LabelArticleSettings,1)
+            if before is None:
+                if row:db.delete(row)
+            else:
+                if not row:row=LabelArticleSettings(id=1);db.add(row)
+                row.exclude_kardex,row.updated_by=before
+            db.execute(delete(AuditEvent).where(AuditEvent.action=='LABEL_GENERAL_SETTINGS_SAVED'))
+            db.commit()
