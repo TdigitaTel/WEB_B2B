@@ -32,7 +32,7 @@ const root=createRoot(document.getElementById('root'));
  assert.equal(posted.temporary_parameters.use_safety_stock,false);
  assert.equal(posted.temporary_parameters.consumption_basis,'MEAN');
  assert.equal(posted.all_consumption_bases,true);
- assert.equal(posted.sequential_delegations,true);
+ assert.equal(posted.sequential_delegations,false,'La lectura del bloque debe compartirse entre las delegaciones seleccionadas');
  assert.equal(posted.temporary_parameters.multiple_mode,"NONE");
  await React.act(async()=>{select().value='ON';select().dispatchEvent(new Event('change',{bubbles:true}));});
  assert.match(document.body.textContent,/Stock mínimo = consumo diario × plazo de llegada \+ stock de seguridad/);
