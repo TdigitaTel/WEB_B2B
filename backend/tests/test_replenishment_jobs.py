@@ -252,6 +252,40 @@ def test_sequential_delegations_complete_all_batches_before_next_and_joint_cover
     assert client.get(path+'/results/'+str(rows[0]['id'])).status_code==200
 
 
+def test_shared_block_reads_exit_once_and_rolls_back_partial_slices(client,monkeypatch,caplog):
+    codes=['SLICE-A','SLICE-B','SLICE-C']
+    calls=setup_source(monkeypatch,codes)
+    monkeypatch.setattr(worker,'CALCULATION_SLICE_SIZE',2)
+    body=request();body.update(all_consumption_bases=True,sequential_delegations=False)
+    body['filters']['delegations']=['01','02']
+    jid=client.post(PREFIX+'/jobs',json=body).json()['id']
+    original=worker.calculate_all_bases
+    def fail_second_slice(part,*args):
+        if part['articles'][0]['sku']=='SLICE-C':raise ValueError('Fallo de prueba')
+        return original(part,*args)
+    monkeypatch.setattr(worker,'calculate_all_bases',fail_second_slice)
+    assert worker.process_one()
+    status=client.get(PREFIX+'/jobs/'+jid).json()
+    assert status['status']=='FAILED' and status['processed_articles']==0
+    with SessionLocal() as db:
+        job=db.scalar(select(Job).where(Job.public_id==jid))
+        assert db.scalar(select(func.count()).select_from(Result).where(Result.scenario_id==job.scenario_id))==0
+    assert calls==[codes]
+    monkeypatch.setattr(worker,'calculate_all_bases',original)
+    with caplog.at_level('INFO',logger=worker.__name__):
+        jid=client.post(PREFIX+'/jobs',json=body).json()['id']
+        assert worker.process_one()
+    status=client.get(PREFIX+'/jobs/'+jid).json()
+    assert status['status']=='COMPLETED' and status['total_batches']==1
+    assert calls==[codes,codes]
+    path=PREFIX+'/simulations/'+status['result']['id']+'/results'
+    for basis in ('MEAN','MEDIAN','MODE'):
+        rows=client.get(path,params={'q':'SLICE-A','consumption_basis':basis}).json()['items']
+        assert len(rows)==2
+        assert all(row['central_total_requested']==pytest.approx(sum(item['final_quantity'] for item in rows)) for row in rows)
+    assert 'lectura EXIT' in caplog.text and 'cálculo y guardado' in caplog.text
+
+
 def test_all_three_saved_bases_filter_delegation_summaries_sort_detail_and_excel(client,monkeypatch):
     from datetime import date,timedelta
     import io
@@ -267,7 +301,7 @@ def test_all_three_saved_bases_filter_delegation_summaries_sort_detail_and_excel
             if stock['delegation']!='00':stock['stock']=21
         return raw
     monkeypatch.setattr(worker,'read_replenishment_source',read)
-    body=request();body.update(all_consumption_bases=True,sequential_delegations=True)
+    body=request();body.update(all_consumption_bases=True,sequential_delegations=False)
     body['filters']['date_to']='2026-04-30';body['temporary_parameters']['use_safety_stock']=False
     queued=client.post(PREFIX+'/jobs',json=body).json();assert worker.process_one()
     status=client.get(PREFIX+'/jobs/'+queued['id']).json();assert status['status']=='COMPLETED',status
