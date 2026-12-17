@@ -12,6 +12,8 @@ global.fetch=async(url,options={})=>{calls.push([url,options]);let body;
  if(comparisonFails&&url.includes('/delegation-consumption?'))return {ok:false,status:503,json:async()=>({detail:'Comparación no disponible temporalmente'})};
  if(url.endsWith('/options'))body={article_limit:1000,server_date:'2026-04-30',delegations:[{code:'00',name:'Almeiras'},{code:'01',name:'San Diego'},{code:'02',name:'Ferrol'},{code:'04',name:'Santiago'},{code:'05',name:'Sanxenxo'}],areas:[],families:[],subfamilies:[],types:[]};
  else if(url.endsWith('/jobs/current'))body={job:null,latest_result:calculations};
+ else if(url.endsWith('/jobs')&&options.method==='POST')body={id:'demand',status:'QUEUED',phase:'Esperando turno'};
+ else if(url.endsWith('/jobs/demand'))body={id:'demand',status:'RUNNING',phase:'Calculando histórico guardado'};
  else if(url.includes('/results?')){const query=new URL(url,dom.window.location.href).searchParams;body={items:[{id:42,sku:'TEST-CONSUMO',description:'Material',delegation:'02',unit_type:'UD',monthly_mean:3,stock:0,incoming:0,outgoing:0,inventory_position:0,minimum_stock:1,maximum_stock:5,replenishment_point:3,final_quantity:3,recommendations:[],parameters:{},central_reserve_days:15}],total:1,summary:{articles_analyzed:query.get('delegation')==='02'?2:8,to_replenish:query.get('consumption_basis')==='MEDIAN'?1:4}};}
  else if(url.includes('/delegation-consumption?'))body={sku:'TEST-CONSUMO',description:'Material',unit:'UD',window_start:'2026-04-01',window_end:'2026-04-30',captured_at:'2026-04-30T10:00:00Z',stock_history_available:false,items:[{delegation:'00',name:'Almeiras',sales_captured:true,gross_sales:3,returns:0,net_consumption:3,monthly_mean:3,days_with_sales:1,observed_days:30,stock:0,available:0,status:'HAS_SALES_NO_AVAILABLE',months:[{month:'2026-04',observed_days:30,consumption:3}]}]};
  else if(url.includes('/export.xlsx?'))return {ok:true,status:200,headers:{get:()=> 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},blob:async()=>new Blob(['excel'])};
@@ -22,14 +24,14 @@ const root=createRoot(document.getElementById('root')),pause=()=>React.act(async
 const query=()=>new URL(calls.filter(c=>c[0].includes('/results?')).at(-1)[0],dom.window.location.href).searchParams;
 (async()=>{
  await React.act(async()=>root.render(React.createElement(View)));await pause();
- assert.equal(document.querySelector('input[value=MEAN]').checked,true);
+ assert.equal(document.querySelector('input[name=replenishment-result-basis][value=MEAN]').checked,true);
  assert.equal(query().get('consumption_basis'),'MEAN');assert.equal(query().get('delegation'),null);
  const inputDelegation=[...document.querySelectorAll('label')].find(label=>label.firstChild?.textContent==='Delegación').querySelector('select');
  assert.ok(inputDelegation.querySelector('option[value="00"]'));assert.ok(inputDelegation.querySelector('option[value="ALL_WITH_CENTRAL"]'));
  const delegation=document.querySelector('[aria-label="Delegación del resultado"]');assert.equal(delegation.options.length,5);
  await React.act(async()=>{delegation.value='02';delegation.dispatchEvent(new Event('change',{bubbles:true}));});await pause();
  assert.equal(query().get('delegation'),'02');assert.equal(query().get('consumption_basis'),'MEAN');
- await React.act(async()=>document.querySelector('input[value=MEDIAN]').click());await pause();
+ await React.act(async()=>document.querySelector('input[name=replenishment-result-basis][value=MEDIAN]').click());await pause();
  assert.equal(query().get('delegation'),'02');assert.equal(query().get('consumption_basis'),'MEDIAN');assert.equal(query().get('page'),'1');
  await React.act(async()=>document.querySelector('[aria-label="Ver consumo por delegación de TEST-CONSUMO"]').click());
  assert.match(document.querySelector('dialog').textContent,/Almeiras/);
@@ -72,7 +74,7 @@ const query=()=>new URL(calls.filter(c=>c[0].includes('/results?')).at(-1)[0],do
  await React.act(async()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Descargar Excel filtrado').click());
  const exported=new URL(calls.find(c=>c[0].includes('/export.xlsx?'))[0],dom.window.location.href).searchParams;
  assert.equal(exported.get('exceptionality_flags'),'HIGH,MEDIUM');assert.equal(exported.get('minimum_monthly_consumption'),'1');assert.equal(exported.get('maximum_monthly_consumption'),'10');assert.equal(exported.get('delegation'),'02');assert.equal(exported.get('consumption_basis'),'MEDIAN');assert.equal(download,'reposicion.xlsx');assert.equal(exported.get('central_coverage'),'COVERED');assert.equal(exported.get('needed_only'),'true');
- await React.act(async()=>document.querySelector('input[value=MODE]').click());await pause();assert.equal(query().get('consumption_basis'),'MODE');
+ await React.act(async()=>document.querySelector('input[name=replenishment-result-basis][value=MODE]').click());await pause();assert.equal(query().get('consumption_basis'),'MODE');
  await React.act(async()=>{delegation.value='ALL';delegation.dispatchEvent(new Event('change',{bubbles:true}));});await pause();
  assert.equal(query().get('delegation'),null);assert.equal(query().get('consumption_basis'),'MODE');
  assert.ok(!calls.some(([,options])=>options.method==='POST'),'Viewing filters never starts another calculation');
@@ -92,5 +94,15 @@ const query=()=>new URL(calls.filter(c=>c[0].includes('/results?')).at(-1)[0],do
  await choosePeriod('ALL');assert.equal(from.value,'2026-01-01');assert.equal(to.value,'2026-04-30');
  const {salesPeriodDates}=require('../app/replenishmentPeriods.ts');
  assert.deepEqual(salesPeriodDates('YEAR','2024-02-29'),{date_from:'2023-02-28',date_to:'2024-02-29'});
- await React.act(async()=>root.unmount());dom.window.close();console.log('Result filters: delegation, all three stored criteria, summary, pagination and Excel without recalculation passed');
+ await React.act(async()=>root.unmount());
+ calculations.consumption_bases=['MEAN'];
+ const nextRoot=createRoot(document.getElementById('root'));
+ await React.act(async()=>nextRoot.render(React.createElement(View)));await pause();
+ await React.act(async()=>document.querySelector('input[name=replenishment-result-basis][value=MEDIAN]').click());
+ const demand=calls.find(([url,options])=>url.endsWith('/jobs')&&options.method==='POST');
+ assert.ok(demand,'Request missing criterion from the saved source');
+ const requested=JSON.parse(demand[1].body);
+ assert.equal(requested.source_id,'done');assert.equal(requested.temporary_parameters.consumption_basis,'MEDIAN');
+ assert.equal(requested.all_consumption_bases,false);
+ await React.act(async()=>nextRoot.unmount());dom.window.close();console.log('Result filters and on-demand criterion passed');
 })().catch(e=>{console.error(e);process.exitCode=1;dom.window.close()});

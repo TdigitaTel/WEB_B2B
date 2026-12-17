@@ -62,6 +62,22 @@ def initialize(job_id,token):
         job=owned(db,job_id,token)
         if job.scenario_id:return
         request=RunInput.model_validate(job.request)
+        if request.source_id:
+            base=db.scalar(select(Scenario).where(Scenario.public_id==request.source_id))
+            old_job=db.scalar(select(Job).where(Job.scenario_id==base.id,Job.status=='COMPLETED')) if base else None
+            if not base or not old_job or not base.source_snapshot.get('batched'):
+                raise ValueError('El cálculo original ya no está disponible. Inicia un cálculo nuevo.')
+            originals=list(db.scalars(select(Batch).where(Batch.job_id==old_job.id).order_by(Batch.number)))
+            if any(not b.fingerprint or (b.source or {}).get('calculation_delegations')!=base.filters['delegations'] for b in originals):
+                raise ValueError('Este cálculo antiguo no comparte los bloques entre delegaciones. Genera un cálculo nuevo para reutilizar su histórico.')
+            source={**base.source_snapshot,'consumption_bases':[request.temporary_parameters.get('consumption_basis','MEAN')],
+                    'reused_scenario_id':base.id,'reused_scenario_version':base.version}
+            scenario=Scenario(created_by=job.created_by,source_snapshot=source,source_fingerprint='',filters=request.filters.model_dump(mode='json'),
+                policies_snapshot=base.policies_snapshot,temporary_parameters=request.temporary_parameters,summary={})
+            db.add(scenario);db.flush();job.scenario_id=scenario.id
+            job.total_articles=sum(len(b.codes) for b in originals);job.total_batches=len(originals)
+            db.add_all([Batch(job_id=job.id,number=i+1,codes=b.codes,source={'calculation_delegations':request.filters.delegations,'reused_batch_id':b.id}) for i,b in enumerate(originals)])
+            job.phase=f'Preparados {job.total_articles:,} artículos desde el histórico guardado';db.commit();return
         job.phase='Identificando los artículos seleccionados en EXIT';db.commit()
         selected=selected_product_codes(db,request.filters)
         codes=list_replenishment_codes(selected,job.article_limit,hidden_codes(db) if selected is None else [])
@@ -94,37 +110,76 @@ def process_batch(job_id,token):
         request=RunInput.model_validate(job.request)
         delegations=(batch.source or {}).get('calculation_delegations',request.filters.delegations)
         prefix=('Delegación '+delegations[0]+' · ') if len(delegations)==1 else ''
-        batch.attempts+=1;job.phase=prefix+f'Consultando EXIT · bloque {batch.number} de {job.total_batches}'
+        reuse_batch_id=(batch.source or {}).get('reused_batch_id')
+        phase='Leyendo histórico guardado' if reuse_batch_id else 'Consultando EXIT'
+        batch.attempts+=1;job.phase=prefix+f'{phase} · bloque {batch.number} de {job.total_batches}'
         method=db.get(Scenario,job.scenario_id).source_snapshot.get('consumption_method','MONTHLY_NORMALIZED_V1')
         batch_id=batch.id;codes=list(batch.codes);number=batch.number;db.commit()
         # End the DB session before expensive I/O/CPU work: the website keeps its connection pool.
     read_started=time.monotonic()
-    source=read_replenishment_source(request.filters.date_from,request.filters.date_to,codes,BATCH_SIZE)
+    if reuse_batch_id:
+        with SessionLocal() as db:
+            base=db.scalar(select(Scenario).where(Scenario.public_id==request.source_id))
+            scenario=db.get(Scenario,db.get(Job,job_id).scenario_id)
+            original=db.get(Batch,reuse_batch_id)
+            if not base or base.version!=scenario.source_snapshot.get('reused_scenario_version') or not original or not original.fingerprint:
+                raise ValueError('El cálculo original cambió o dejó de estar disponible. Vuelve a solicitar el criterio.')
+            source=deepcopy(original.source)
+    else:
+        source=read_replenishment_source(request.filters.date_from,request.filters.date_to,codes,BATCH_SIZE)
     read_seconds=time.monotonic()-read_started
     source['consumption_method']=method
     if len(source['articles'])!=len(codes) or {row['sku'] for row in source['articles']}!=set(codes):
         raise ValueError('La selección de artículos cambió en EXIT durante el cálculo. Vuelve a calcular para obtener un conjunto completo.')
     with SessionLocal() as db:
-        job=owned(db,job_id,token);enrich_source(db,source)
+        job=owned(db,job_id,token)
+        if not reuse_batch_id:enrich_source(db,source)
         job.phase=prefix+f'Calculando y guardando · bloque {number} de {job.total_batches}';db.commit()
     source['calculation_delegations']=delegations
+    source.setdefault('statistics',[])
     calculation_started=time.monotonic()
     with SessionLocal() as db:
         job=owned(db,job_id,token)
         batch=db.get(Batch,batch_id)
         if batch.fingerprint is not None:raise LostClaim()
+        prior={}
+        if reuse_batch_id:
+            base_id=db.get(Scenario,job.scenario_id).source_snapshot['reused_scenario_id']
+            prior={(row.sku,row.delegation):row.payload for row in db.scalars(select(Result).where(
+                Result.scenario_id==base_id,Result.sku.in_(codes),Result.delegation.in_(delegations)))}
+            if len(prior)!=len(codes)*len(delegations):
+                raise ValueError('Faltan resultados del cálculo original. Genera un cálculo nuevo.')
         summary={};coverage_count=0;coverage_sum=0
         for offset in range(0,len(source['articles']),CALCULATION_SLICE_SIZE):
             articles=source['articles'][offset:offset+CALCULATION_SLICE_SIZE]
             skus={article['sku'] for article in articles}
             part={**source,'articles':articles,
                 'sales':[row for row in source['sales'] if row['sku'] in skus],
-                'stocks':[row for row in source['stocks'] if row['sku'] in skus]}
+                'stocks':[row for row in source['stocks'] if row['sku'] in skus],
+                'statistics':[row for row in source['statistics'] if row['sku'] in skus]}
             if request.all_consumption_bases:
                 results=calculate_all_bases(part,delegations,[],request.temporary_parameters)
             else:
                 context=prepare_context(part,delegations,[],request.temporary_parameters)
-                results=[calculate_article(article,delegation,context) for article in articles for delegation in delegations]
+                cached_keys={(item['sku'],item['delegation'],item['history_days']) for item in part['statistics']}
+                for (sku,delegation),stats in context['stats'].items():
+                    history=context['resolved'][(sku,delegation)][0]['history_days']
+                    if (sku,delegation,history) not in cached_keys:
+                        source['statistics'].append({'sku':sku,'delegation':delegation,'history_days':history,
+                            'value':{**stats,'demand_values':[]}})
+                results=[]
+                for article in articles:
+                    for delegation in delegations:
+                        previous=prior.get((article['sku'],delegation))
+                        patch=(previous or {}).get('manual_parameters',{})
+                        override={**patch,'consumption_basis':request.temporary_parameters.get('consumption_basis','MEAN')} if patch else None
+                        result=calculate_article(article,delegation,context,override) if override else calculate_article(article,delegation,context)
+                        if previous:
+                            result['manual_parameters']={**patch,'consumption_basis':request.temporary_parameters.get('consumption_basis','MEAN')} if 'consumption_basis' in patch else patch
+                            result['manually_excluded']=previous.get('manually_excluded',False)
+                            result['adjusted_quantity']=previous.get('adjusted_quantity')
+                            if result['adjusted_quantity'] is not None:result['final_quantity']=result['adjusted_quantity']
+                        results.append(result)
                 annotate_central(results,part)
             partial=summarize(results)
             for key,value in partial.items():
@@ -135,6 +190,10 @@ def process_batch(job_id,token):
             db.execute(insert(Result),[{'scenario_id':job.scenario_id,'sku':row['sku'],'delegation':row['delegation'],'payload':row,'filter_data':filter_projection(row)} for row in results])
         batch.source=source;batch.fingerprint=digest(source)
         scenario=db.get(Scenario,job.scenario_id)
+        if job.request.get('source_id'):
+            base=db.scalar(select(Scenario).where(Scenario.public_id==job.request['source_id']).with_for_update())
+            if not base or base.version!=scenario.source_snapshot.get('reused_scenario_version'):
+                raise ValueError('El cálculo original cambió o dejó de estar disponible. Vuelve a solicitar el criterio.')
         previous=scenario.summary
         merged={key:previous.get(key,0)+value for key,value in summary.items() if key!='average_coverage_days'}
         merged['_coverage_count']=previous.get('_coverage_count',0)+coverage_count
@@ -145,8 +204,8 @@ def process_batch(job_id,token):
         job.phase=prefix+f'Guardados {job.processed_articles:,} de {job.total_articles:,} artículos'
         # Sources, results and progress are atomic per batch. A restart never duplicates a committed batch.
         db.commit()
-    logger.info('Reposición bloque %s: %s artículos, %s delegaciones, lectura EXIT %.2f s, cálculo y guardado %.2f s',
-        number,len(codes),len(delegations),read_seconds,time.monotonic()-calculation_started)
+    logger.info('Reposición bloque %s: %s artículos, %s delegaciones, lectura %s %.2f s, cálculo y guardado %.2f s',
+        number,len(codes),len(delegations),'histórico guardado' if reuse_batch_id else 'EXIT',read_seconds,time.monotonic()-calculation_started)
     return True
 
 
@@ -156,6 +215,10 @@ def publish(job_id,token):
         if job.completed_batches!=job.total_batches or job.processed_articles!=job.total_articles:
             raise ValueError('No se han guardado todos los bloques; no se publicará un resultado incompleto.')
         scenario=db.get(Scenario,job.scenario_id)
+        if job.request.get('source_id'):
+            base=db.scalar(select(Scenario).where(Scenario.public_id==job.request['source_id']).with_for_update())
+            if not base or base.version!=scenario.source_snapshot.get('reused_scenario_version'):
+                raise ValueError('El cálculo original cambió o dejó de estar disponible. Vuelve a solicitar el criterio.')
         fingerprints=db.scalars(select(Batch.fingerprint).where(Batch.job_id==job.id).order_by(Batch.number)).all()
         if len(fingerprints)!=job.total_batches or any(value is None for value in fingerprints):
             raise ValueError('Faltan bloques de origen; el cálculo no puede publicarse.')
@@ -179,7 +242,8 @@ def publish(job_id,token):
         scenario.summary=summary;scenario.source_fingerprint=digest(fingerprints)
         job.status='COMPLETED';job.phase='Cálculo completo y publicado';job.finished_at=now();job.error=None
         from .replenishment_saved import publish_calculations
-        publish_calculations(db,scenario)
+        if not job.request.get('source_id'):
+            publish_calculations(db,scenario)
         db.commit()
 
 

@@ -286,6 +286,63 @@ def test_shared_block_reads_exit_once_and_rolls_back_partial_slices(client,monke
     assert 'lectura EXIT' in caplog.text and 'cálculo y guardado' in caplog.text
 
 
+def test_requested_basis_reuses_saved_source_without_exit_and_publishes_full_result(client,monkeypatch):
+    calls=setup_source(monkeypatch,['ON-DEMAND-A','ON-DEMAND-B'])
+    body=request();body.update(all_consumption_bases=False,sequential_delegations=False)
+    body['temporary_parameters']['consumption_basis']='MEAN'
+    jid=client.post(PREFIX+'/jobs',json=body).json()['id'];assert worker.process_one()
+    base=client.get(PREFIX+'/jobs/'+jid).json()['result']
+    assert base['consumption_bases']==['MEAN'] and len(calls)==1
+    original_rows=client.get(f"{PREFIX}/simulations/{base['id']}/results",params={'q':'ON-DEMAND-A','delegation':'02'}).json()['items']
+    adjusted=client.post(f"{PREFIX}/simulations/{base['id']}/results/{original_rows[0]['id']}/adjustments",json={'quantity':5,'reason':'Revisión de prueba','expected_version':1})
+    assert adjusted.status_code==200,adjusted.text
+    from app import replenishment_engine
+    observed=[];original_statistics=replenishment_engine.demand_statistics
+    def observe_statistics(article,delegation,*args,**kwargs):
+        observed.append((article['sku'],delegation))
+        return original_statistics(article,delegation,*args,**kwargs)
+    monkeypatch.setattr(replenishment_engine,'demand_statistics',observe_statistics)
+    monkeypatch.setattr(worker,'read_replenishment_source',lambda *args:pytest.fail('No debe consultar EXIT'))
+    monkeypatch.setattr(worker,'list_replenishment_codes',lambda *args:pytest.fail('No debe consultar EXIT'))
+    body['source_id']=base['id'];body['temporary_parameters']['consumption_basis']='MEDIAN'
+    response=client.post(PREFIX+'/jobs',json=body)
+    assert response.status_code==202,response.text
+    assert worker.process_one()
+    status=client.get(PREFIX+'/jobs/'+response.json()['id']).json()
+    assert status['status']=='COMPLETED',status
+    assert status['result']['consumption_bases']==['MEDIAN']
+    path=PREFIX+'/simulations/'+status['result']['id']
+    rows=client.get(path+'/results',params={'consumption_basis':'MEDIAN'}).json()
+    assert rows['total']==8 and all(row['consumption_basis']=='MEDIAN' for row in rows['items'])
+    assert next(row for row in rows['items'] if row['sku']=='ON-DEMAND-A' and row['delegation']=='02')['final_quantity']==5
+    assert all(delegation=='00' or (sku,delegation)==('ON-DEMAND-A','02') for sku,delegation in observed)
+    assert client.get(path+'/export.xlsx',params={'consumption_basis':'MEDIAN'}).status_code==200
+    assert client.get(f"{PREFIX}/simulations/{base['id']}/results").status_code==200
+    redistributed=client.post(PREFIX+'/redistribution',json={'consumption_basis':'MEDIAN'})
+    assert redistributed.status_code==200,redistributed.text
+    assert redistributed.json()['consumption_basis']=='MEDIAN'
+
+
+def test_requested_basis_stops_if_original_changes_while_queued(client,monkeypatch):
+    setup_source(monkeypatch,['VERSIONED'])
+    body=request();body['temporary_parameters']['consumption_basis']='MEAN'
+    jid=client.post(PREFIX+'/jobs',json=body).json()['id'];assert worker.process_one()
+    base=client.get(PREFIX+'/jobs/'+jid).json()['result']
+    body['source_id']=base['id'];body['temporary_parameters']['consumption_basis']='MEDIAN'
+    jid=client.post(PREFIX+'/jobs',json=body).json()['id']
+    original=worker.process_batch
+    monkeypatch.setattr(worker,'process_batch',lambda *args:(_ for _ in ()).throw(KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):worker.process_one()
+    row=client.get(f"{PREFIX}/simulations/{base['id']}/results",params={'delegation':'02'}).json()['items'][0]
+    assert client.post(f"{PREFIX}/simulations/{base['id']}/results/{row['id']}/adjustments",json={'quantity':5,'reason':'Cambio posterior','expected_version':1}).status_code==200
+    monkeypatch.setattr(worker,'process_batch',original)
+    assert worker.process_one()
+    status=client.get(PREFIX+'/jobs/'+jid).json()
+    assert status['status']=='FAILED' and status['result'] is None
+    assert 'original cambió' in status['error']
+    assert client.get(f"{PREFIX}/simulations/{base['id']}/results").status_code==200
+
+
 def test_all_three_saved_bases_filter_delegation_summaries_sort_detail_and_excel(client,monkeypatch):
     from datetime import date,timedelta
     import io

@@ -237,8 +237,18 @@ def job_payload(db,row):
 @router.post('/jobs',status_code=202)
 def enqueue(body:RunInput,db:Session=Depends(get_db),user:User=Depends(operator)):
     validate_parameters(body.temporary_parameters)
-    if body.source_id or body.preview_only:
-        raise HTTPException(422,'El cálculo por bloques consulta y guarda sus propios datos de EXIT.')
+    if body.preview_only:
+        raise HTTPException(422,'La vista previa no está disponible en el cálculo por bloques.')
+    if body.source_id:
+        if body.all_consumption_bases or body.sequential_delegations:
+            raise HTTPException(422,'Solicita un criterio por vez al reutilizar un cálculo guardado.')
+        source=scenario_or_404(db,body.source_id)
+        requested=body.filters.model_dump(mode='json')
+        same_filters={k:v for k,v in requested.items() if k!='delegations'}=={k:v for k,v in source.filters.items() if k!='delegations'}
+        if not source.source_snapshot.get('batched') or not same_filters or not set(requested['delegations']).issubset(source.filters['delegations']):
+            raise HTTPException(422,'Para reutilizar el histórico conserva las delegaciones y filtros del cálculo original.')
+        if source.temporary_parameters | {'consumption_basis':body.temporary_parameters.get('consumption_basis','MEAN')} != body.temporary_parameters:
+            raise HTTPException(422,'Para reutilizar el histórico conserva los parámetros del cálculo original.')
     # Comparables require the complete population; the current simple calculation never uses them.
     if body.temporary_parameters.get('simple_formula') is not True:
         raise HTTPException(422,'El cálculo por bloques utiliza la fórmula simple visible de reposición.')
