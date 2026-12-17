@@ -142,7 +142,8 @@ def test_source_sql_is_read_only_uses_prompt_fields_and_rejects_duplicate_stock(
         def __exit__(self,*args):pass
         def execute(self,sql,params=()):self.sql=sql;calls.append((sql,params))
         def fetchall(self):
-            if 'INFORMATION_SCHEMA' in self.sql:return [{'COLUMN_NAME':name} for name in ('UnidadMedida1_','EX_tipounidad')]
+            if 'INFORMATION_SCHEMA' in self.sql:return [{'COLUMN_NAME':name} for name in (('CodigoArticulo','CodigoAlmacen','UnidadSaldo','CodigoEmpresa') if 'vis_ex_stockarticuloalmacen' in self.sql else ('UnidadMedida1_','EX_tipounidad'))]
+            if 'FROM dbo.vis_ex_stockarticuloalmacen' in self.sql:return [{'sku':'03009','stock':10}]
             if 'FROM dbo.articulos' in self.sql:return [{'codigoarticulo':'03009','descripcionarticulo':'Material','replenishment_unit':'ROL','unit_source':'UnidadMedida1_','inactivo':0,'fechaalta':date(2020,1,1),'EX_multiplo':6}]
             if 'MovimientoAlmacenCabecera' in self.sql:return [{'sku':'03009','origin':'99','destination':'00','units':3}]
             if 'AlbaranVentaCabecera' in self.sql:return [{'sku':'03009','delegation':'02','day':date(2026,1,5),'sold':4,'returned':1}]
@@ -159,18 +160,23 @@ def test_source_sql_is_read_only_uses_prompt_fields_and_rejects_duplicate_stock(
     assert result['articles'][0]['sku']=='03009'
     assert result['articles'][0]['exit_multiple']==6
     assert result['articles'][0]['unit_type']=='ROL' and result['articles'][0]['unit_source']=='UnidadMedida1_'
-    assert calls[1][0].index('[UnidadMedida1_]')<calls[1][0].index('[EX_tipounidad]')
-    assert 'EX_multiplo' in calls[1][0]
+    article_sql=next(sql for sql,params in calls if 'FROM dbo.articulos' in sql)
+    assert article_sql.index('[UnidadMedida1_]')<article_sql.index('[EX_tipounidad]')
+    assert 'EX_multiplo' in article_sql
     assert result['sales'][0]['sold']==4 and result['sales'][0]['returned']==1
     assert len(result['stocks'])==1 and result['stocks'][0]['stock']==10
     assert result['stocks'][0]['incoming']==5 and result['stocks'][0]['outgoing']==4
     assert result['stocks'][0]['incoming_exit']==2 and result['stocks'][0]['incoming_transit']==3
     assert result['warehouse_mapping']=={'99':'00','00':'00'} and result['interchanges_included']
     assert all(sql.strip().upper().startswith('SELECT') for sql,params in calls)
-    assert 'avc.CodigoEmpresa=avl.CodigoEmpresa' in calls[2][0]
-    assert 'avc.SerieAlbaran=avl.SerieAlbaran' in calls[2][0]
-    assert 'avc.IdDelegacion' in calls[2][0] and 'CodigoAlmacen' not in calls[3][0]
-    assert calls[2][1][:2]==(date(2026,1,1),date(2026,2,1))
+    sales_sql,sales_params=next((sql,params) for sql,params in calls if 'FROM dbo.AlbaranVentaCabecera' in sql)
+    assert 'avc.CodigoEmpresa=avl.CodigoEmpresa' in sales_sql
+    assert 'avc.SerieAlbaran=avl.SerieAlbaran' in sales_sql
+    assert 'avc.IdDelegacion' in sales_sql
+    assert sales_params[:2]==(date(2026,1,1),date(2026,2,1))
+    warehouse_sql,warehouse_params=next((sql,params) for sql,params in calls if 'FROM dbo.vis_ex_stockarticuloalmacen' in sql)
+    assert 'CodigoEmpresa=%s' in warehouse_sql and warehouse_params==('00','99','03009',1)
+    assert result['stocks'][0]['stock_warehouses']==['00','99']
     duplicate=True
     with pytest.raises(ValueError,match='más de una fila'):module.read_replenishment_source(date(2026,1,1),date(2026,1,31))
 
@@ -284,6 +290,8 @@ def test_source_handles_more_than_5000_and_enforces_configured_limit(monkeypatch
         def __exit__(self,*args):pass
         def execute(self,sql,params=()):self.sql=sql;calls.append(sql)
         def fetchall(self):
+            if 'vis_ex_stockarticuloalmacen' in self.sql and 'INFORMATION_SCHEMA' in self.sql:
+                return [{'COLUMN_NAME':name} for name in ('CodigoArticulo','CodigoAlmacen','UnidadSaldo')]
             if 'FROM dbo.articulos' in self.sql:
                 return [{'codigoarticulo':str(i).zfill(5),'descripcionarticulo':'Material','EX_multiplo':6} for i in range(5001)]
             return []
@@ -292,9 +300,11 @@ def test_source_handles_more_than_5000_and_enforces_configured_limit(monkeypatch
     @contextmanager
     def connect():yield Connection()
     monkeypatch.setattr(module,'connect_sqlserver',connect)
+    from app import replenishment_transit
+    monkeypatch.setattr(replenishment_transit,'stock_warehouse_map',lambda:{'00':'00','99':'00'})
     result=module.read_replenishment_source(date(2026,1,1),date(2026,1,31),max_articles=6000)
     assert len(result['articles'])==5001 and result['article_limit']==6000
-    assert 'TOP 6001' in calls[1]
+    assert any('TOP 6001' in sql for sql in calls)
     with pytest.raises(ValueError,match='límite|más de'):
         module.read_replenishment_source(date(2026,1,1),date(2026,1,31),max_articles=5000)
 
