@@ -18,6 +18,7 @@ from .replenishment_read_model import filter_projection
 
 logger=logging.getLogger(__name__)
 BATCH_SIZE=1000
+CALCULATION_SLICE_SIZE=100
 LOCK_KEY=724130291
 
 
@@ -97,7 +98,9 @@ def process_batch(job_id,token):
         method=db.get(Scenario,job.scenario_id).source_snapshot.get('consumption_method','MONTHLY_NORMALIZED_V1')
         batch_id=batch.id;codes=list(batch.codes);number=batch.number;db.commit()
         # End the DB session before expensive I/O/CPU work: the website keeps its connection pool.
+    read_started=time.monotonic()
     source=read_replenishment_source(request.filters.date_from,request.filters.date_to,codes,BATCH_SIZE)
+    read_seconds=time.monotonic()-read_started
     source['consumption_method']=method
     if len(source['articles'])!=len(codes) or {row['sku'] for row in source['articles']}!=set(codes):
         raise ValueError('La selección de artículos cambió en EXIT durante el cálculo. Vuelve a calcular para obtener un conjunto completo.')
@@ -105,31 +108,45 @@ def process_batch(job_id,token):
         job=owned(db,job_id,token);enrich_source(db,source)
         job.phase=prefix+f'Calculando y guardando · bloque {number} de {job.total_batches}';db.commit()
     source['calculation_delegations']=delegations
-    if request.all_consumption_bases:
-        results=calculate_all_bases(source,delegations,[],request.temporary_parameters)
-    else:
-        context=prepare_context(source,delegations,[],request.temporary_parameters)
-        results=[calculate_article(article,delegation,context) for article in source['articles'] for delegation in delegations]
-        annotate_central(results,source)
-    summary=summarize(results)
-    for result in results:result['source_batch']=number
+    calculation_started=time.monotonic()
     with SessionLocal() as db:
         job=owned(db,job_id,token)
         batch=db.get(Batch,batch_id)
         if batch.fingerprint is not None:raise LostClaim()
-        db.execute(insert(Result),[{'scenario_id':job.scenario_id,'sku':row['sku'],'delegation':row['delegation'],'payload':row,'filter_data':filter_projection(row)} for row in results])
+        summary={};coverage_count=0;coverage_sum=0
+        for offset in range(0,len(source['articles']),CALCULATION_SLICE_SIZE):
+            articles=source['articles'][offset:offset+CALCULATION_SLICE_SIZE]
+            skus={article['sku'] for article in articles}
+            part={**source,'articles':articles,
+                'sales':[row for row in source['sales'] if row['sku'] in skus],
+                'stocks':[row for row in source['stocks'] if row['sku'] in skus]}
+            if request.all_consumption_bases:
+                results=calculate_all_bases(part,delegations,[],request.temporary_parameters)
+            else:
+                context=prepare_context(part,delegations,[],request.temporary_parameters)
+                results=[calculate_article(article,delegation,context) for article in articles for delegation in delegations]
+                annotate_central(results,part)
+            partial=summarize(results)
+            for key,value in partial.items():
+                if key!='average_coverage_days':summary[key]=summary.get(key,0)+value
+            coverage_count+=sum(row.get('daily_reference',row['daily_mean'])>0 for row in results)
+            coverage_sum+=sum(row['target_stock']/row.get('daily_reference',row['daily_mean']) for row in results if row.get('daily_reference',row['daily_mean'])>0)
+            for result in results:result['source_batch']=number
+            db.execute(insert(Result),[{'scenario_id':job.scenario_id,'sku':row['sku'],'delegation':row['delegation'],'payload':row,'filter_data':filter_projection(row)} for row in results])
         batch.source=source;batch.fingerprint=digest(source)
         scenario=db.get(Scenario,job.scenario_id)
         previous=scenario.summary
         merged={key:previous.get(key,0)+value for key,value in summary.items() if key!='average_coverage_days'}
-        merged['_coverage_count']=previous.get('_coverage_count',0)+sum(row.get('daily_reference',row['daily_mean'])>0 for row in results)
-        merged['_coverage_sum']=previous.get('_coverage_sum',0)+sum(row['target_stock']/row.get('daily_reference',row['daily_mean']) for row in results if row.get('daily_reference',row['daily_mean'])>0)
+        merged['_coverage_count']=previous.get('_coverage_count',0)+coverage_count
+        merged['_coverage_sum']=previous.get('_coverage_sum',0)+coverage_sum
         scenario.summary=merged
         scenario.source_snapshot={**scenario.source_snapshot,'captured_at':source['captured_at']}
         job.processed_articles+=len(codes);job.completed_batches+=1
         job.phase=prefix+f'Guardados {job.processed_articles:,} de {job.total_articles:,} artículos'
         # Sources, results and progress are atomic per batch. A restart never duplicates a committed batch.
         db.commit()
+    logger.info('Reposición bloque %s: %s artículos, %s delegaciones, lectura EXIT %.2f s, cálculo y guardado %.2f s',
+        number,len(codes),len(delegations),read_seconds,time.monotonic()-calculation_started)
     return True
 
 
