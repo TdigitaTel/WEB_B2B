@@ -176,13 +176,16 @@ def prepare_context(source,delegations,policies,temporary=None):
     for row in source['sales']:
         key=(row['sku'],row['delegation'],row['day']);old=sales_index.get(key,(0,0))
         sales_index[key]=(old[0]+row['sold'],old[1]+row['returned'])
+    cached={(row['sku'],row['delegation'],row['history_days']):row['value'] for row in source.get('statistics',[])}
     stats={};resolved={};comparables=defaultdict(list)
     for article in source['articles']:
         for delegation in delegations:
             key=(article['sku'],delegation)
             parameters,rules,origins=resolve_parameters(article,delegation,policies,temporary)
             resolved[key]=(parameters,rules,origins)
-            value=demand_statistics(article,delegation,source,parameters,sales_index)
+            value=cached.get((article['sku'],delegation,parameters['history_days']))
+            if value is None or not parameters['simple_formula']:
+                value=demand_statistics(article,delegation,source,parameters,sales_index)
             if not value['irregular']:value['demand_values']=[]
             stats[key]=value
             if value['sales_days']>=5 and not value['new_article'] and value['daily_mean']>0:
@@ -479,8 +482,12 @@ def selected_basis(row,basis=None):
 
 def calculate_all_bases(source,delegations,policies,temporary):
     calculations={}
+    # The historical observations do not depend on the selected criterion.
+    # Keep one context per block and only resolve the criterion-specific parameters.
+    context=prepare_context(source,delegations,policies,{**temporary,'consumption_basis':'MEAN'})
     for basis in BASIS_LABELS:
-        context=prepare_context(source,delegations,policies,{**temporary,'consumption_basis':basis})
+        context['resolved']={(article['sku'],delegation):resolve_parameters(article,delegation,policies,{**temporary,'consumption_basis':basis})
+            for article in source['articles'] for delegation in delegations}
         rows=[calculate_article(article,delegation,context) for article in source['articles'] for delegation in delegations]
         annotate_central(rows,source)
         calculations[basis]=rows
