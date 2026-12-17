@@ -71,10 +71,19 @@ def read_replenishment_source(start: date, end: date, skus: list[str] | None = N
         return {'consumption_method':'NET_PERIOD_V2','captured_at':captured,'article_limit':max_articles,'sales_delegations':['00','01','02','04','05'],'company':1,'start':start.isoformat(),'end':end.isoformat(),'articles':[],'sales':[],'stocks':[]}
     if skus is not None and len(skus)>max_articles:
         raise ValueError(f'La selección supera el límite configurado de {max_articles:,} artículos. Amplíalo en Configuración o acota los filtros')
-    article_rows=[]; sales=[]; stocks=[]; transits=[]
+    article_rows=[]; sales=[]; stocks=[]; transits=[]; almeiras_stock={}
+    from .replenishment_transit import add_transits,stock_warehouse_map
+    warehouse_mapping=stock_warehouse_map()
+    almeiras_warehouses=sorted(code for code,delegation in warehouse_mapping.items() if delegation=='00')
+    if not almeiras_warehouses:
+        raise ValueError('Configura al menos un almacén activo para stock de Almeiras en Delegaciones y almacenes antes de calcular.')
     with connect_sqlserver() as connection, connection.cursor() as cursor:
         unit,unit_origin=unit_expression(cursor)
         exclusion=category_exclusion(cursor,excluded_codes)
+        cursor.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA='dbo' AND TABLE_NAME='vis_ex_stockarticuloalmacen'")
+        stock_columns={str(row['COLUMN_NAME']).lower() for row in cursor.fetchall()}
+        if not {'codigoarticulo','codigoalmacen','unidadsaldo'}.issubset(stock_columns):
+            raise ValueError('La vista de stock por almacén de EXIT no tiene los campos necesarios para calcular Almeiras.')
         batches=[None] if skus is None else [skus[i:i+1000] for i in range(0,len(skus),1000)]
         for batch in batches:
             where='CodigoEmpresa=1 AND inactivo=0'+exclusion
@@ -117,13 +126,24 @@ def read_replenishment_source(start: date, end: date, skus: list[str] | None = N
                 WHERE IdDelegacion IN ('00','01','02','04','05') AND CodigoArticulo IN ({marks})''',tuple(batch))
             stocks.extend({'sku':str(row['sku']).strip(),'delegation':str(row['delegation']).strip(),
                 'stock':number(row['stock']),'incoming':number(row['incoming']),'outgoing':number(row['outgoing'])} for row in cursor.fetchall())
+            warehouse_marks=','.join(['%s']*len(almeiras_warehouses))
+            cursor.execute(f'''SELECT CodigoArticulo AS sku, SUM(COALESCE(UnidadSaldo,0)) AS stock
+                FROM dbo.vis_ex_stockarticuloalmacen
+                WHERE CodigoAlmacen IN ({warehouse_marks}) AND CodigoArticulo IN ({marks})
+                {"AND CodigoEmpresa=%s" if 'codigoempresa' in stock_columns else ''}
+                GROUP BY CodigoArticulo''',tuple(almeiras_warehouses+batch+([1] if 'codigoempresa' in stock_columns else [])))
+            for row in cursor.fetchall():
+                almeiras_stock[str(row['sku']).strip()]=number(row['stock'])
             from .replenishment_transit import fetch_transits
             transits.extend(fetch_transits(cursor,batch))
     keys=[(row['sku'],row['delegation']) for row in stocks]
     if len(keys)!=len(set(keys)):
         raise ValueError('La vista de stock devuelve más de una fila por artículo/delegación. No se sumará stock consolidado duplicado')
-    from .replenishment_transit import add_transits,stock_warehouse_map
-    warehouse_mapping=stock_warehouse_map() if transits else {}
+    for row in stocks:
+        if row['delegation']=='00':
+            row['stock']=almeiras_stock.get(row['sku'],0)
+            row['stock_warehouses']=almeiras_warehouses
+            row['stock_source']='ALMEIRAS_WAREHOUSES'
     add_transits(stocks,transits,warehouse_mapping)
     return {'interchanges_included':True,'warehouse_mapping':warehouse_mapping,'transits':transits,'consumption_method':'NET_PERIOD_V2','captured_at':datetime.now(timezone.utc).isoformat(),'extraction_started_at':captured,'article_limit':max_articles,'sales_delegations':['00','01','02','04','05'],'company':1,'start':start.isoformat(),'end':end.isoformat(),
             'articles':articles,'sales':sales,'stocks':stocks}
