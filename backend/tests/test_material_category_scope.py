@@ -155,6 +155,8 @@ def test_exit_exclusion_is_parameterized_and_applied_before_count_limit(operatio
         def __exit__(self,*a):pass
         def execute(self,sql,params=()):calls.append((sql,params));self.sql=sql
         def fetchall(self):
+            if 'INFORMATION_SCHEMA' in self.sql and 'vis_ex_stockarticuloalmacen' in self.sql:
+                return [{'COLUMN_NAME':name} for name in ('CodigoArticulo','CodigoAlmacen','UnidadSaldo')]
             if 'FROM dbo.articulos' in self.sql:
                 return [{'codigoarticulo':'VISIBLE','descripcionarticulo':'Material visible','replenishment_unit':'UD'}]
             return []
@@ -163,6 +165,8 @@ def test_exit_exclusion_is_parameterized_and_applied_before_count_limit(operatio
         def __exit__(self,*a):pass
         def cursor(self):return Cursor()
     monkeypatch.setattr(module,'connect_sqlserver',lambda:Connection())
+    from app import replenishment_transit
+    monkeypatch.setattr(replenishment_transit,'stock_warehouse_map',lambda:{'00':'00'})
     excluded=["HIDDEN'CODE"]
     if operation=='enumerate':assert module.list_replenishment_codes(None,1,excluded)==['VISIBLE']
     else:assert module.read_replenishment_source(date(2026,4,1),date(2026,4,2),None,1,excluded)['articles'][0]['sku']=='VISIBLE'
