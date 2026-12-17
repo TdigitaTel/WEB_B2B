@@ -1,13 +1,13 @@
 """Central rules for individual labels. Packing always lists the original items."""
 from decimal import Decimal, InvalidOperation
 from fastapi import APIRouter,Depends,HTTPException,Query
-from pydantic import BaseModel,ConfigDict
+from pydantic import BaseModel,ConfigDict,Field
 from typing import Literal
 from sqlalchemy import select,func,or_
 from .auth import require_roles,audit
 from .db import get_db
 from .erp_db import connect_sqlserver
-from .models import LabelArticleRule,MaterialFamily,MaterialArea,Product,User
+from .models import LabelArticleSettings,LabelArticleRule,MaterialFamily,MaterialArea,Product,User
 
 router=APIRouter(prefix='/api/v1/store/label-settings/article-rules',tags=['Reglas de etiquetas'])
 manager=require_roles('ADMIN','OPERADOR_TIENDA')
@@ -17,6 +17,33 @@ class RuleIn(BaseModel):
     scope:Literal['FAMILY','SKU']
     key:str
     mode:Literal['LINE','UNIT','NONE','INHERIT']
+
+class GeneralIn(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    exclude_kardex:bool=Field(strict=True)
+
+
+def kardex_exclusion_enabled(db):
+    row=db.get(LabelArticleSettings,1)
+    return row.exclude_kardex if row else True
+
+
+@router.get('/configuration')
+def configuration(user:User=Depends(manager),db=Depends(get_db)):
+    return {'exclude_kardex':kardex_exclusion_enabled(db)}
+
+
+@router.put('/configuration')
+def save_configuration(data:GeneralIn,user:User=Depends(manager),db=Depends(get_db)):
+    row=db.get(LabelArticleSettings,1)
+    previous=row.exclude_kardex if row else True
+    if row is None:
+        row=LabelArticleSettings(id=1);db.add(row)
+    row.exclude_kardex=data.exclude_kardex;row.updated_by=user.id
+    audit(db,user,'LABEL_GENERAL_SETTINGS_SAVED','LABEL_SETTINGS','1',{'previous_exclude_kardex':previous,'exclude_kardex':data.exclude_kardex})
+    db.commit()
+    return {'exclude_kardex':row.exclude_kardex}
+
 
 @router.get('/families')
 def families(user:User=Depends(manager),db=Depends(get_db)):
@@ -85,11 +112,12 @@ def annotate(db,company,items,*,sku_key,quantity_key,include_kardex=False):
     skus=[str(item[sku_key]).strip() for item in items]
     modes=modes_for(db,skus)
     candidates=[sku for sku in skus if modes.get(sku,'LINE')!='NONE']
-    flags={} if include_kardex or not candidates else fetch_kardex_flags(company,candidates)
+    exclude_kardex=kardex_exclusion_enabled(db) and not include_kardex
+    flags=fetch_kardex_flags(company,candidates) if exclude_kardex and candidates else {}
     for item,sku in zip(items,skus):
         mode=modes.get(sku,'LINE')
         if mode=='NONE':item['_labels']=0;continue
-        if not include_kardex:
+        if exclude_kardex:
             flag=flags.get(sku)
             if flag not in (0,-1):raise ValueError(f'No se pudo confirmar si {sku} pertenece a Kardex en EXIT')
             if flag==-1:item['_labels']=0;continue

@@ -7,8 +7,8 @@ for(const ext of ['.ts','.tsx'])require.extensions[ext]=(m,f)=>m._compile(ts.tra
 require.extensions['.css']=m=>m.exports={};
 const React=require('react'),{createRoot}=require('react-dom/client'),View=require('../app/LabelArticleRules.tsx').default;
 const root=createRoot(document.getElementById('root')),calls=[];
-let family={id:1,area:'CALEFACCIÓN',name:'Calderas',count:200,mode:'LINE'}, product={sku:'001',name:'Caldera',family:'Calderas',mode:'INHERIT'};
-global.fetch=async(url,options={})=>{const u=String(url);calls.push([u,options]);if(options.method==='PUT'){const data=JSON.parse(options.body);if(data.scope==='FAMILY')family.mode=data.mode;else product.mode=data.mode;return new Response(JSON.stringify(data))}return new Response(JSON.stringify({items:u.includes('/families')?[family]:[product]}))};
+let family={id:1,area:'CALEFACCIÓN',name:'Calderas',count:200,mode:'LINE'}, product={sku:'001',name:'Caldera',family:'Calderas',mode:'INHERIT'}, excludeKardex=true;
+global.fetch=async(url,options={})=>{const u=String(url);calls.push([u,options]);if(u.endsWith('/configuration')){if(options.method==='PUT')excludeKardex=JSON.parse(options.body).exclude_kardex;return new Response(JSON.stringify({exclude_kardex:excludeKardex}))}if(options.method==='PUT'){const data=JSON.parse(options.body);if(data.scope==='FAMILY')family.mode=data.mode;else product.mode=data.mode;return new Response(JSON.stringify(data))}return new Response(JSON.stringify({items:u.includes('/families')?[family]:[product]}))};
 const button=text=>[...document.querySelectorAll('button')].find(x=>x.textContent===text);
 (async()=>{
  await React.act(async()=>root.render(React.createElement(View)));
@@ -21,5 +21,9 @@ const button=text=>[...document.querySelectorAll('button')].find(x=>x.textConten
  await React.act(async()=>{productSelect.value='NONE';productSelect.dispatchEvent(new Event('change',{bubbles:true}))});
  assert.deepEqual(JSON.parse(calls.filter(([u,o])=>o.method==='PUT').at(-1)[1].body),{scope:'SKU',key:'001',mode:'NONE'});
  assert.match(document.body.textContent,/packing siempre incluye todos/);
+ const exclusion=[...document.querySelectorAll('label')].find(l=>l.textContent.includes('Excluir Kardex')).querySelector('input');assert.equal(exclusion.checked,true);
+ await React.act(async()=>exclusion.click());
+ assert.equal(JSON.parse(calls.filter(([u,o])=>u.endsWith('/configuration')&&o.method==='PUT').at(-1)[1].body).exclude_kardex,false);
+ assert.equal(exclusion.checked,false);
  await React.act(async()=>root.unmount());dom.window.close();console.log('Reglas por familia y excepciones por material verificadas');
 })().catch(error=>{console.error(error);process.exitCode=1;dom.window.close()});

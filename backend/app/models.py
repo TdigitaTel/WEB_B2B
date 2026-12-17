@@ -879,6 +879,13 @@ class LabelPrinterPreference(Base, TimestampMixin):
     dpi: Mapped[int] = mapped_column(Integer, default=203)
 
 
+class LabelArticleSettings(Base, TimestampMixin):
+    __tablename__ = "label_article_settings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    exclude_kardex: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
 class LabelArticleRule(Base, TimestampMixin):
     __tablename__ = "label_article_rules"
     scope: Mapped[str] = mapped_column(String(10), primary_key=True)
