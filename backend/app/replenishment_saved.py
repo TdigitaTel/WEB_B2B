@@ -124,7 +124,8 @@ def redistribution(rows,reserve_days=None):
         for row in group:
             # Leave the selected consumption reserve (legacy: saved maximum), plus commitments;
             # incoming orders are deliberately excluded from dispatchable surplus.
-            available=max(Decimal(0),number(row['stock'])-number(row['outgoing'])-number(row['retained_stock']))
+            committed=number(row['outgoing'])-(number(row.get('outgoing_transit')) or Decimal(0))
+            available=max(Decimal(0),number(row['stock'])-committed-number(row['retained_stock']))
             step=common_step(row)
             if step is None:
                 warnings.append({'sku':sku,'reason':'Múltiplo de despacho no válido.'});donors=[];needs=[];break
@@ -137,7 +138,7 @@ def redistribution(rows,reserve_days=None):
             number(n['row']['inventory_position'])/number(n['row']['daily_mean']) if number(n['row'].get('daily_mean')) and number(n['row']['daily_mean'])>0 else Decimal('Infinity'),n['row']['delegation']))
         donors.sort(key=lambda d:(-d['left'],d['row']['delegation']))
         def evidence(row):
-            keys=('reserve_days','retained_stock','delegation','stock','incoming','outgoing','maximum_stock','inventory_position','final_quantity',
+            keys=('reserve_days','retained_stock','delegation','stock','incoming','outgoing','outgoing_transit','maximum_stock','inventory_position','final_quantity',
                 'gross_sales','returns','total_demand','observed_days','consumption_method','daily_mean','daily_reference','monthly_mean','daily_std','safety_stock','minimum_stock','replenishment_point',
                 'target_stock','effective_multiple','exit_multiple','adjusted_quantity','quantity_without_multiple',
                 'parameters','calculation','manual_parameters','manually_excluded','source','consumption_basis')
@@ -145,7 +146,7 @@ def redistribution(rows,reserve_days=None):
         def movement(d,destination,quantity,kind,need=None,step=None):
             row=d['row'];before=d['left'];d['left']-=quantity
             trace={'version':1,'origin':evidence(row),'destination':evidence(need['row']) if need else None,
-                'raw_surplus':float(max(Decimal(0),number(row['stock'])-number(row['outgoing'])-number(row['retained_stock']))),
+                'raw_surplus':float(max(Decimal(0),number(row['stock'])-number(row['outgoing'])+(number(row.get('outgoing_transit')) or Decimal(0))-number(row['retained_stock']))),
                 'initial_surplus':float(d['initial']),'origin_before':float(before),'origin_after':float(d['left']),
                 'already_allocated':float(d['initial']-before),'dispatch_step':float(step or common_step(row)),
                 'destination_initial_need':float(need['initial']) if need else None,
