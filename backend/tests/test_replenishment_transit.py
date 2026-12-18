@@ -67,7 +67,10 @@ def test_transit_updates_positions_and_central_dispatch_without_changing_history
     annotate_central([result],source)
     assert result['incoming']==4 and result['incoming_transit']==4 and result['incoming_exit']==0
     assert result['inventory_position']==4 and result['central_outgoing']==5
-    assert result['central_physical_available']==15 and source['sales']==before
+    assert result['central_physical_available']==19 and source['sales']==before
+    origin=calculate_article(source['articles'][0],'00',prepare_context(source,['00'],[],{}))
+    assert origin['outgoing']==5 and origin['outgoing_transit']==4
+    assert origin['inventory_position']==21  # 20 + 2 - 1; outgoing transit is informational
 
 
 def test_unconfigured_warehouses_are_excluded_and_missing_stock_is_not_invented():

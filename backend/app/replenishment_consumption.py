@@ -1,6 +1,6 @@
 """Compare saved sales and captured availability; never infer historical stockouts."""
 from collections import defaultdict
-from .replenishment_engine import demand_statistics, NET_PERIOD_METHOD
+from .replenishment_engine import demand_statistics, NET_PERIOD_METHOD, committed_outgoing
 from .replenishment_source import CALCULATION_DELEGATIONS
 
 
@@ -22,7 +22,7 @@ def delegation_consumption(source,article,view,calculated_delegations):
         stats=demand_statistics(article,code,common,parameters,sales) if code in captured else None
         stock=stocks.get(code,{})
         physical,outgoing=stock.get('stock'),stock.get('outgoing')
-        available=max(0,physical-outgoing) if physical is not None and outgoing is not None else None
+        available=max(0,physical-committed_outgoing(stock)) if physical is not None and outgoing is not None else None
         has_sales=stats is not None and stats['gross_sales']>0
         status=('NOT_CAPTURED' if stats is None else
                 ('HAS_SALES' if has_sales else 'NO_SALES')+

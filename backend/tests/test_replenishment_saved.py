@@ -85,6 +85,14 @@ def test_redistribution_conserves_physical_stock_prioritizes_need_and_returns_re
     assert rows[0]['stock']==40  # Pure proposal; no stock mutation.
 
 
+def test_redistribution_does_not_subtract_outgoing_transit_twice():
+    origin=material('01',stock=20,maximum=10,outgoing=7)
+    origin['outgoing_transit']=5
+    rows=[origin,material('02',stock=0,need=8),material('04'),material('05')]
+    result=redistribution(rows)
+    assert [(m['from_delegation'],m['to_delegation'],m['quantity']) for m in result['movements']]==[('01','02',8)]
+
+
 def test_redistribution_never_dispatches_incoming_or_missing_material_data():
     rows=[material('01',stock=8,incoming=100),material('02',stock=0,need=10),material('04'),material('05')]
     result=redistribution(rows)
