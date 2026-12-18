@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: str = ""
     smtp_ssl: bool = False
+    exit_api_url: str = "https://websuite.bermudezulloa.es:9443/ExitAPI"
+    exit_api_username: str = "API"
+    exit_api_password: str = ""
     exit_preparation_offset_seconds: int = Field(default=10, ge=0)
     show_order_status_history: bool = True
     customer_sync_interval_seconds: int = 10

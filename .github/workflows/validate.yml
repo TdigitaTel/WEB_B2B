@@ -36,6 +36,8 @@ jobs:
       - run: npm run test:replenishment-history
       - run: npm run test:category-menu
       - run: npm run test:delivery-labels
+      - run: npm run test:purchase-labels
+      - run: npm run test:label-article-rules
       - run: npm run test:location-labels
       - run: npm run test:interchange-labels
       - run: npm run test:manual-classification

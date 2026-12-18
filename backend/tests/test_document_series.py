@@ -28,7 +28,7 @@ def test_sales_extraction_never_crosses_series_year_or_company(monkeypatch):
         def __exit__(self,*args):pass
         def execute(self,sql,params=()):self.sql,self.params=sql,params
         def fetchall(self):
-            if 'INFORMATION_SCHEMA' in self.sql:return [{'COLUMN_NAME':'UnidadMedida1_'}]
+            if 'INFORMATION_SCHEMA' in self.sql:return [{'COLUMN_NAME':name} for name in (('CodigoArticulo','CodigoAlmacen','UnidadSaldo') if 'vis_ex_stockarticuloalmacen' in self.sql else ('UnidadMedida1_',))]
             if 'FROM dbo.articulos' in self.sql:return [{'codigoarticulo':'03283','descripcionarticulo':'Material','replenishment_unit':'PZ','unit_source':'UnidadMedida1_','fechaalta':date(2020,1,1)}]
             if 'FROM dbo.AlbaranVentaCabecera' in self.sql:
                 # Only translate SQL Server's date conversion and bind markers;
@@ -42,6 +42,8 @@ def test_sales_extraction_never_crosses_series_year_or_company(monkeypatch):
     @contextmanager
     def connect():yield Connection()
     monkeypatch.setattr(replenishment_source,'connect_sqlserver',connect)
+    from app import replenishment_transit
+    monkeypatch.setattr(replenishment_transit,'stock_warehouse_map',lambda:{'00':'00'})
     try:
         source=replenishment_source.read_replenishment_source(date(2026,1,1),date(2026,1,31),['03283'])
         rows={(r['delegation'],r['day']):(r['sold'],r['returned']) for r in source['sales']}

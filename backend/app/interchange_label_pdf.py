@@ -44,9 +44,10 @@ def packing_pages(items):
     return packing_rows(data)
 
 
-def page_count(lines,detail=True,packing=True):
+def page_count(lines,detail=True,packing=True,*,individual_counts=None):
     items=material_items(lines)
-    return (len(items) if detail else 0)+(len(packing_pages(items)) if packing else 0)
+    counts=individual_counts or {}
+    return (sum(counts.get(item['article'],1) for item in items) if detail else 0)+(len(packing_pages(items)) if packing else 0)
 
 
 def packing_page(c,header,rows,index,total):
@@ -60,23 +61,25 @@ def packing_page(c,header,rows,index,total):
     c.showPage()
 
 
-def generate_pdf(header,lines,copies=1,detail=True,packing=True,*,thumbnails=None,show_images=True):
+def generate_pdf(header,lines,copies=1,detail=True,packing=True,*,thumbnails=None,show_images=True,individual_counts=None,unit_articles=None):
     if not lines:raise ValueError('No hay materiales para esta etiqueta')
     if not detail and not packing:raise ValueError('Selecciona detalle, packing o ambos')
-    if page_count(lines,detail,packing)*copies>500:raise ValueError('Máximo 500 etiquetas, incluidas las copias')
+    if page_count(lines,detail,packing,individual_counts=individual_counts)*copies>500:raise ValueError('Máximo 500 etiquetas, incluidas las copias')
     lines=material_items(lines)
     thumbnails=thumbnails or {}
+    individual_counts=individual_counts or {}
+    unit_articles=unit_articles or set()
     output=BytesIO();c=Canvas(output,pagesize=(WIDTH,76.2*mm),pageCompression=1)
     c.label_y_scale=1
     c.setTitle('Etiquetas de intercambio '+identifier(header,True))
     if detail:
         for index,line in enumerate(lines):
-            for _ in range(copies):
+            for _ in range(copies*individual_counts.get(line['article'],1)):
                 detail_heading(c,'DETALLE DE INTERCAMBIO',index+1,len(lines),text)
                 text(c,f"Origen: {delegation_name(header['origin_name'])} (alm. {header['origin']}) · Destino: {delegation_name(header['destination_name'])} (alm. {header['destination']})",4,68.5,7,True)
                 text(c,f"Solicitud: {date(header['requested_at'],False)} · Atención: {date(header['prepared_at'],False)} · Usuario: {header['user_code']} {header['user_name']}",4,65,6.5)
                 detail_material(c,line,thumbnails.get(line['article']),show_images,text,label_image)
-                text(c,f"Solicitada: {number(line['requested'])} {line['unit']} · Servida: {number(line['served'])} {line['unit']}",4,40,8.5,True)
+                text(c,f"Solicitada: {number(line['requested'])} {line['unit']} · Servida: {number(1 if line['article'] in unit_articles else line['served'])} {line['unit']}",4,40,8.5,True)
                 text(c,line['zone'],4,35,7,True,align='center')
                 barcode(c,line['article'],26,line['article'],height=6)
                 barcode(c,f"I{header['company']}/"+identifier(header,True),15.5,'INTERCAMBIO '+identifier(header,True),height=5.5)

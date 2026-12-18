@@ -408,6 +408,28 @@ class IntegrationOutbox(Base):
     last_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+class ExitApiCallLog(Base):
+    __tablename__ = "exit_api_call_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(Integer, index=True)
+    order_number: Mapped[str] = mapped_column(String(40), index=True)
+    method: Mapped[str] = mapped_column(String(10), nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    request_body: Mapped[dict] = mapped_column(JSON, nullable=False)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    response_status: Mapped[int | None] = mapped_column(Integer)
+    response_body: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(String(20), default="INICIADA", nullable=False)
+
+
+class ExitApiSettings(Base):
+    __tablename__ = "exit_api_settings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+
+
 class CatalogAreaVisibility(Base):
     __tablename__ = "catalog_area_visibility"
     area_id: Mapped[int] = mapped_column(ForeignKey("material_areas.id"), primary_key=True)
@@ -855,6 +877,21 @@ class LabelPrinterPreference(Base, TimestampMixin):
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
     printer_name: Mapped[str] = mapped_column(String(240), default='')
     dpi: Mapped[int] = mapped_column(Integer, default=203)
+
+
+class LabelArticleSettings(Base, TimestampMixin):
+    __tablename__ = "label_article_settings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    exclude_kardex: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
+class LabelArticleRule(Base, TimestampMixin):
+    __tablename__ = "label_article_rules"
+    scope: Mapped[str] = mapped_column(String(10), primary_key=True)
+    scope_key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(10), nullable=False)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
 
 class LabelMovementSetting(Base, TimestampMixin):

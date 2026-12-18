@@ -39,6 +39,7 @@ def check_operator_path(user, db, path, method):
         ('/api/v1/store/operator-access', 'users'),
         ('/api/v1/store/label-settings', 'settings'),
         ('/api/v1/store/delivery-labels', 'labels'),
+        ('/api/v1/store/purchase-labels', 'labels'),
         ('/api/v1/store/location-labels', 'labels'),
         ('/api/v1/store/interchange-labels', 'labels'),
         ('/api/v1/store/orders', 'orders'),

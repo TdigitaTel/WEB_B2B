@@ -13,7 +13,8 @@ from .label_images import load_images
 from .erp_db import fetch_product_image
 from .label_settings import movement_config
 from . import interchange_label_source as source
-from .interchange_label_pdf import generate_pdf,page_count
+from .interchange_label_pdf import generate_pdf,page_count,material_items
+from . import label_article_rules
 
 router=APIRouter(prefix='/api/v1/store/interchange-labels',tags=['Etiquetas de intercambios'])
 operator=require_roles('ADMIN','OPERADOR_TIENDA')
@@ -49,18 +50,25 @@ def job_info(job):
         'packing':job.document.get('_label_options',{}).get('packing',False)}
 
 
-def create_job(db,header,lines,detail=True,packing=True):
+def create_job(db,header,lines,detail=True,packing=True,include_kardex=False):
     if not lines:return None
     if not detail and not packing:raise ValueError('Selecciona detalle, packing o ambos')
     config=movement_config(db,'INTERCHANGE_ORDER');copies=config['copies']
-    document={**header,'_label_options':{'detail':detail,'packing':packing}}
+    document={**header,'_label_options':{'detail':detail,'packing':packing,'include_kardex':include_kardex}}
     kind='BOTH' if detail and packing else 'DETAIL' if detail else 'PACKING'
     job=InterchangeLabelJob(company_code=header['company'],warehouse_code=header['origin'],
         delegation_code=header['origin_delegation'],zone=kind,document=document,copies=copies)
     try:
-        thumbnails=load_images(db,(line['article'] for line in lines),fetch_product_image) if detail and config['show_images'] else {}
-        job.pdf=generate_pdf(header,lines,copies,detail=detail,packing=packing,thumbnails=thumbnails,show_images=config['show_images'])
-        job.status='PENDING';job.label_count=page_count(lines,detail,packing)*copies
+        grouped=material_items(lines)
+        if detail:label_article_rules.annotate(db,header['company'],grouped,sku_key='article',quantity_key='served',include_kardex=include_kardex)
+        counts={line['article']:line.get('_labels',1) for line in grouped}
+        units={line['article'] for line in grouped if line.get('_per_unit')}
+        total=page_count(lines,detail,packing,individual_counts=counts)*copies
+        if not total:raise ValueError('No hay etiquetas individuales; selecciona packing o revisa las reglas')
+        if total>500:raise ValueError('Máximo 500 etiquetas, incluidas las copias')
+        thumbnails=load_images(db,(line['article'] for line in grouped if counts.get(line['article'],1)),fetch_product_image) if detail and config['show_images'] else {}
+        job.pdf=generate_pdf(header,lines,copies,detail=detail,packing=packing,thumbnails=thumbnails,show_images=config['show_images'],individual_counts=counts,unit_articles=units)
+        job.status='PENDING';job.label_count=total
     except ValueError as exc:
         job.status='FAILED';job.error=str(exc)
     db.add(job)
@@ -97,6 +105,7 @@ class PrepareIn(BaseModel):
     movement_series:str=Field('',max_length=40)
     detail:bool=True
     packing:bool=True
+    include_kardex:bool=False
     @model_validator(mode='after')
     def selected(self):
         if not (self.detail or self.packing):raise ValueError('Selecciona detalle, packing o ambos')
@@ -111,11 +120,11 @@ def prepare(data:PrepareIn,user:User=Depends(operator),db=Depends(get_db)):
         found=[row for row in rows if row['movement_series']==data.movement_series]
         if len(found)!=1:raise HTTPException(404,'El movimiento ya no está disponible o no tiene una identidad única')
         header=enrich(found[0],warehouse_delegations(db));lines=source.fetch_lines(header)
-        job=create_job(db,header,lines,detail=data.detail,packing=data.packing)
+        job=create_job(db,header,lines,detail=data.detail,packing=data.packing,include_kardex=data.include_kardex)
         jobs=[job] if job is not None else []
         if not jobs:raise HTTPException(422,'No hay materiales en este movimiento')
         db.flush()
-        audit(db,user,'INTERCHANGE_LABELS_GENERATED','INTERCHANGE',str(header['movement']),{'jobs':[j.id for j in jobs]})
+        audit(db,user,'INTERCHANGE_LABELS_GENERATED','INTERCHANGE',str(header['movement']),{'jobs':[j.id for j in jobs],'include_kardex':data.include_kardex})
         db.commit()
         return {'items':[job_info(job) for job in jobs]}
     except HTTPException:raise

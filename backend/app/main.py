@@ -69,6 +69,8 @@ from .search_settings import router as search_settings_router
 app.include_router(search_settings_router)
 from .order_email_settings import router as order_email_settings_router
 app.include_router(order_email_settings_router)
+from .exit_api_settings import router as exit_api_settings_router, api_enabled
+app.include_router(exit_api_settings_router)
 from .order_email_resend import router as order_email_resend_router
 app.include_router(order_email_resend_router)
 from .customer_order_email import router as customer_order_email_router
@@ -102,9 +104,13 @@ from .delegation_warehouses import router as delegation_warehouses_router
 app.include_router(delegation_warehouses_router)
 from .delivery_labels import router as delivery_labels_router
 app.include_router(delivery_labels_router)
+from .purchase_labels import router as purchase_labels_router
+app.include_router(purchase_labels_router)
 from .interchange_labels import router as interchange_labels_router
 app.include_router(interchange_labels_router)
 from .label_settings import router as label_settings_router
+from .label_article_rules import router as label_article_rules_router
+app.include_router(label_article_rules_router)
 app.include_router(label_settings_router)
 from .location_labels import router as location_labels_router
 app.include_router(location_labels_router)
@@ -752,7 +758,8 @@ def create_order(data: OrderCreate, user: User = Depends(current_user), db: Sess
             stock_warning = {"store": store.name, "items": shortages}
     except Exception:
         logger.exception("No se pudo comprobar el stock de recogida del pedido")
-    initial_status = "BORRADOR" if data.draft else "PENDIENTE"
+    use_exit_api = not data.draft and api_enabled(db)
+    initial_status = "BORRADOR" if data.draft else ("BLOQUEADO" if use_exit_api else "PENDIENTE")
     principal = principal_for(user, db)
     order = Order(principal_user_id=principal.id, principal_user_name=principal.full_name, creator_user_name=user.full_name, order_number=f"TMP-{cart.public_id[:20]}", customer_id=legacy_customer_id(user), customer_code=customer_code, user_id=user.id, company_code=store.company, delegation_code=store.code,
                   origen_pedido="B2B", estado_registro_exit=initial_status,
@@ -779,7 +786,7 @@ def create_order(data: OrderCreate, user: User = Depends(current_user), db: Sess
     db.add(OrderStatusHistory(order_id=order.id, estado_registro_exit=initial_status, changed_by_user_id=user.id, source="WEB", note=history_note))
     if not data.draft:
         db.add(Notification(customer_id=legacy_customer_id(user), customer_code=customer_code, user_id=user.id, title="Pedido recibido", message=f"Hemos recibido el pedido {order.order_number}."))
-        db.add(IntegrationOutbox(aggregate_type="ORDER", aggregate_id=order.public_id, event_type="ORDER_CREATED",
+        db.add(IntegrationOutbox(aggregate_type="ORDER", aggregate_id=order.public_id, event_type="EXIT_API_ORDER" if use_exit_api else "ORDER_CREATED",
                                  payload={"order_number": order.order_number, "customer_erp_id": customer_code, "store": store.code, "fulfillment_method": order.fulfillment_method, "delivery_address": order.delivery_address}, sync_status=SyncStatus.pending))
     if not data.draft:
         from .line_planning import initialize_order
@@ -819,13 +826,14 @@ def submit_draft_order(order_id: str, user: User = Depends(current_user), db: Se
     elif not immediate_available(db, order.company_code, order.delegation_code):
         raise HTTPException(409, "Recogida inmediata no disponible en el horario actual")
     assign_attention_deadline(order, db)
-    order.estado_registro_exit = "PENDIENTE"
+    use_exit_api = api_enabled(db)
+    order.estado_registro_exit = "BLOQUEADO" if use_exit_api else "PENDIENTE"
     order.sync_status = SyncStatus.pending
     store = get_delegation(order.delegation_code, order.company_code)
-    db.add(OrderStatusHistory(order_id=order.id, estado_registro_exit="PENDIENTE", changed_by_user_id=user.id, source="WEB", note="Borrador enviado desde el portal"))
+    db.add(OrderStatusHistory(order_id=order.id, estado_registro_exit=order.estado_registro_exit, changed_by_user_id=user.id, source="WEB", note="Borrador enviado desde el portal"))
     db.add(Notification(customer_id=legacy_customer_id(user), customer_code=order.customer_code, user_id=user.id,
                         title="Pedido recibido", message=f"Hemos recibido el pedido {order.order_number}."))
-    db.add(IntegrationOutbox(aggregate_type="ORDER", aggregate_id=order.public_id, event_type="ORDER_CREATED",
+    db.add(IntegrationOutbox(aggregate_type="ORDER", aggregate_id=order.public_id, event_type="EXIT_API_ORDER" if use_exit_api else "ORDER_CREATED",
                              payload={"order_number": order.order_number, "customer_erp_id": order.customer_code,
                                       "store": store.code if store else "", "fulfillment_method": order.fulfillment_method, "delivery_address": order.delivery_address}, sync_status=SyncStatus.pending))
     from .line_planning import initialize_order
@@ -1764,6 +1772,9 @@ def change_web_pickup(order_id: str, data: PickupChange,
 def change_web_registration(order_id: str, data: WebOrderRegistrationChange,
                             user: User = Depends(require_roles("OPERADOR_TIENDA", "ADMIN")), db: Session = Depends(get_db)):
     order = operator_web_order(db, order_id, user)
+    api_event = db.scalar(select(IntegrationOutbox).where(IntegrationOutbox.aggregate_id == order.public_id, IntegrationOutbox.event_type == "EXIT_API_ORDER").order_by(IntegrationOutbox.id.desc()))
+    if api_event and api_event.sync_status != SyncStatus.synced:
+        raise HTTPException(409, "Este pedido está gestionado por la API EXIT. Revisa su resultado antes de cambiar el registro para evitar duplicados.")
     if data.state == "PENDIENTE" and order_pickups.has_pickups(db, order):
         raise HTTPException(409, "No se puede desvincular un pedido con recogidas registradas")
     if data.state == "PENDIENTE" and (order.estado_registro_exit not in {"REGISTRADO", "BLOQUEADO"} or order.delivered_at):

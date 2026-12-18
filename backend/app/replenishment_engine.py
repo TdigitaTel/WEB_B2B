@@ -176,13 +176,16 @@ def prepare_context(source,delegations,policies,temporary=None):
     for row in source['sales']:
         key=(row['sku'],row['delegation'],row['day']);old=sales_index.get(key,(0,0))
         sales_index[key]=(old[0]+row['sold'],old[1]+row['returned'])
+    cached={(row['sku'],row['delegation'],row['history_days']):row['value'] for row in source.get('statistics',[])}
     stats={};resolved={};comparables=defaultdict(list)
     for article in source['articles']:
         for delegation in delegations:
             key=(article['sku'],delegation)
             parameters,rules,origins=resolve_parameters(article,delegation,policies,temporary)
             resolved[key]=(parameters,rules,origins)
-            value=demand_statistics(article,delegation,source,parameters,sales_index)
+            value=cached.get((article['sku'],delegation,parameters['history_days']))
+            if value is None or not parameters['simple_formula']:
+                value=demand_statistics(article,delegation,source,parameters,sales_index)
             if not value['irregular']:value['demand_values']=[]
             stats[key]=value
             if value['sales_days']>=5 and not value['new_article'] and value['daily_mean']>0:
@@ -346,6 +349,8 @@ def calculate_article(article,delegation,context,override=None,include_daily=Fal
             'maximum_formula':'stock mínimo + consumo diario × días de cobertura máxima', 'minimum_formula':'consumo diario × plazo de llegada + stock de seguridad' if parameters['use_safety_stock'] else 'consumo diario × plazo de llegada', 'dispatch_days':parameters['review_days'],'lead_days':parameters['lead_days'],'raw_maximum':raw_maximum,'window_start':stats['start'],'window_end':stats['end']}}
     if stock and stock.get('interchanges_included'):
         result.update({key:stock.get(key) for key in ('incoming_exit','outgoing_exit','incoming_transit','outgoing_transit','interchanges_included')})
+    if stock and stock.get('stock_source'):
+        result.update(stock_source=stock['stock_source'],stock_warehouses=stock['stock_warehouses'])
     result['comparison_eligible']=bool(statistic_available and parameters['enabled'] and not stats['created_in_future'] and not (parameters['exclude_no_consumption'] and stats['total_demand']<=0) and not (sparse and (parameters['new_policy'] if stats['new_article'] else parameters['no_sales_policy'])=='NO_REPLENISH'))
     result=quantity_comparison(result)
     if include_daily:
@@ -438,6 +443,7 @@ def annotate_central(results,source):
         for row in rows:
             row['recommendations']=[r for r in row['recommendations'] if r['code'] not in ('CENTRAL_INSUFICIENTE','CENTRAL_SIN_DATOS')]
             row.update(central_stock=stock['stock'] if stock else None,central_incoming=stock['incoming'] if stock else None,
+                central_stock_source=stock.get('stock_source') if stock else None,central_stock_warehouses=stock.get('stock_warehouses',[]) if stock else [],
                 central_outgoing=stock['outgoing'] if stock else None,
                 central_incoming_transit=stock.get('incoming_transit') if stock else None,central_outgoing_transit=stock.get('outgoing_transit') if stock else None,
                 central_position=stock['stock']+stock['incoming']-stock['outgoing'] if stock else None,
@@ -476,8 +482,12 @@ def selected_basis(row,basis=None):
 
 def calculate_all_bases(source,delegations,policies,temporary):
     calculations={}
+    # The historical observations do not depend on the selected criterion.
+    # Keep one context per block and only resolve the criterion-specific parameters.
+    context=prepare_context(source,delegations,policies,{**temporary,'consumption_basis':'MEAN'})
     for basis in BASIS_LABELS:
-        context=prepare_context(source,delegations,policies,{**temporary,'consumption_basis':basis})
+        context['resolved']={(article['sku'],delegation):resolve_parameters(article,delegation,policies,{**temporary,'consumption_basis':basis})
+            for article in source['articles'] for delegation in delegations}
         rows=[calculate_article(article,delegation,context) for article in source['articles'] for delegation in delegations]
         annotate_central(rows,source)
         calculations[basis]=rows

@@ -277,7 +277,7 @@ def test_general_copies_size_images_and_future_movements(staff,general_settings,
     monkeypatch.setattr(module,'fetch_product_image',lambda sku:image_queries.append(sku))
     rows=client.get('/api/v1/store/label-settings').json()['items']
     assert len(rows)==6 and all(row['copies']==1 for row in rows)
-    assert [row['movement'] for row in rows if row['implemented']]==['INTERCHANGE_ORDER','SALE_DELIVERY','LOCATION']
+    assert [row['movement'] for row in rows if row['implemented']]==['INTERCHANGE_ORDER','SALE_DELIVERY','PURCHASE_DELIVERY','LOCATION']
     settings={'printer_name':'General Zebra','dpi':300,'label_size':'101.6x152.4','copies':2,'show_images':False,'version':0}
     response=client.put('/api/v1/store/label-settings/SALE_DELIVERY',json=settings)
     assert response.status_code==200,response.text
@@ -392,3 +392,32 @@ def test_sale_packing_measures_long_descriptions_and_dispatch_annotations():
     content=''.join(page.extract_text() for page in pages)
     assert content.count('CALEFACCIÓN')==14 and content.count('Salida: San Diego / A Coruña')==14
     for item in n['items']:assert content.count(item['sku'])==2
+
+def test_sales_rule_modes_and_kardex_keep_complete_packing(staff,general_settings,monkeypatch):
+    from io import BytesIO
+    from pypdf import PdfReader
+    from app import label_article_rules as rules
+    client,_=staff
+    monkeypatch.setattr(module,'fetch_customer_delivery_notes',lambda *a,**kw:[note()])
+    monkeypatch.setattr(module,'fetch_product_image',lambda sku:None)
+    monkeypatch.setattr(rules,'modes_for',lambda db,skus:{'03282':'UNIT','03283':'NONE'})
+    monkeypatch.setattr(rules,'fetch_kardex_flags',lambda company,skus:{sku:(-1 if sku=='03284' else 0) for sku in skus})
+    document={'company':1,'year':2026,'series':'AL','number':123,'detail':True,'packing':True}
+    response=client.post('/api/v1/store/delivery-labels/pdf',json={'documents':[document]})
+    assert response.status_code==200,response.text
+    pages=PdfReader(BytesIO(response.content)).pages
+    assert len(pages)==4
+    assert 'Cantidad: 1 UD' in pages[1].extract_text()
+    packing=pages[-1].extract_text()
+    assert all(f'0328{n}' in packing for n in range(1,5))
+    response=client.post('/api/v1/store/delivery-labels/pdf',json={'documents':[document],'include_kardex':True})
+    assert response.status_code==200 and len(PdfReader(BytesIO(response.content)).pages)==5
+
+def test_label_rules_require_settings_permission(staff):
+    from app.auth import current_user
+    client,_=staff
+    app.dependency_overrides.pop(current_user,None)
+    assert client.post('/api/v1/auth/login',json={'email':'labelstaff@test.local','password':'test1234'}).status_code==200
+    path='/api/v1/store/label-settings/article-rules'
+    assert client.get(path+'/families').status_code==403
+    assert client.put(path,json={'scope':'FAMILY','key':'1','mode':'UNIT'}).status_code==403
