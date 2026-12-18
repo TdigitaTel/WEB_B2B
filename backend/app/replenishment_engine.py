@@ -14,6 +14,10 @@ LEGACY_CONSUMPTION_METHOD='MONTHLY_NORMALIZED_V1'
 
 BASIS_LABELS={'MEAN':'Media','MEDIAN':'Mediana','MODE':'Moda'}
 
+def committed_outgoing(stock):
+    """Transfers already in transit have already left physical stock."""
+    return stock['outgoing'] - (stock.get('outgoing_transit') or 0)
+
 class Parameters(BaseModel):
     consumption_basis: ConsumptionBasis = 'MEAN'
     target_mode: Literal['POINT','MAXIMUM'] = 'POINT'
@@ -258,7 +262,7 @@ def calculate_article(article,delegation,context,override=None,include_daily=Fal
         else:
             safety=minimum=maximum=0;method='REVISION_MANUAL';confidence='BAJA'
     raw_maximum=maximum
-    stock=context['stocks'].get(key);position=stock['stock']+stock['incoming']-stock['outgoing'] if stock else None
+    stock=context['stocks'].get(key);position=stock['stock']+stock['incoming']-committed_outgoing(stock) if stock else None
     original_target=minimum+(avg*parameters['review_days'] if method!='REVISION_MANUAL' else 0)
     calculated=max(0,original_target-position) if position is not None else 0
     if parameters['max_coverage_days'] and avg>0:
@@ -437,7 +441,7 @@ def annotate_central(results,source):
         valid_stock=stock is not None and stock['stock']>=0 and stock['outgoing']>=0 and stock['incoming']>=0
         valid_history=central_sales_known and not any(stats['created_in_future'] or stats.get('basis_unavailable') for stats in stats_cache.values())
         # PendienteRecibir se muestra, pero no se promete como stock físico transferible.
-        physical=max(0,stock['stock']-stock['outgoing']) if valid_stock else None
+        physical=max(0,stock['stock']-committed_outgoing(stock)) if valid_stock else None
         available=max(0,physical-reserve) if physical is not None and valid_history else None
         covered=bool(total>0 and available is not None and total<=available+1e-8)
         for row in rows:
@@ -446,7 +450,7 @@ def annotate_central(results,source):
                 central_stock_source=stock.get('stock_source') if stock else None,central_stock_warehouses=stock.get('stock_warehouses',[]) if stock else [],
                 central_outgoing=stock['outgoing'] if stock else None,
                 central_incoming_transit=stock.get('incoming_transit') if stock else None,central_outgoing_transit=stock.get('outgoing_transit') if stock else None,
-                central_position=stock['stock']+stock['incoming']-stock['outgoing'] if stock else None,
+                central_position=stock['stock']+stock['incoming']-committed_outgoing(stock) if stock else None,
                 central_physical_available=physical,central_monthly_consumption=central_observed_avg*30 if valid_history else None,
                 central_daily_mean=central_observed_avg if valid_history else None,central_daily_reference=central_avg if valid_history else None,central_daily_std=central_std if valid_history else None,
                 central_reserve=reserve if valid_history else None,central_reserve_days=reserve_days,
