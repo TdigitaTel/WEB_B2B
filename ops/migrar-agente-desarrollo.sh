@@ -65,7 +65,7 @@ BEGIN
 END $$;
 CREATE SCHEMA IF NOT EXISTS bu_pipeline;
 SQL
-docker exec -i "$cid" pg_restore --no-owner --no-acl --exit-on-error -L /tmp/migracion-lista < "$tmp/agente.dump" >> "$tmp/migracion.sql"
+docker exec -i "$cid" pg_restore --file=- --no-owner --no-acl --exit-on-error -L /tmp/migracion-lista < "$tmp/agente.dump" >> "$tmp/migracion.sql"
 # Comprobar todos los recuentos DENTRO de la misma transacción de importación.
 while IFS='|' read -r tabla cantidad; do
   [[ "$tabla" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ && "$cantidad" =~ ^[0-9]+$ ]] || { echo 'Recuento inválido' >&2; exit 1; }
