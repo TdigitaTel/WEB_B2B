@@ -1,0 +1,53 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Exclusiones de correo · BU</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#182a3a;background:#f4f7fa;font:15px/1.5 system-ui}main{width:min(1150px,96%);margin:28px auto}a{color:#106173;font-weight:650}h1{margin:12px 0 0}h2{font-size:17px;margin:0 0 12px}p{margin:6px 0 15px;color:#516073}section,dialog{background:white;border:1px solid #d6e0e5;padding:18px;border-radius:12px;margin-bottom:16px}dialog{margin:auto;max-width:min(470px,95vw);width:100%}dialog::backdrop{background:#1237}dialog label{display:block;margin-bottom:12px}dialog input,dialog select{width:100%}input,select,button{padding:9px 10px;border:1px solid #b1c2cb;border-radius:6px;background:white;color:#174e59;font:inherit;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{background:#e8f4f6}.p{background:#146172;color:white}.p:hover{background:#11414f}.fila{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.fila input{flex:1 1 190px}.tabla{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:10px 8px;border-bottom:1px solid #e6eaee}th{background:#e6eff3}td:first-child{font-weight:600;overflow-wrap:anywhere;min-width:145px}td:last-child{white-space:nowrap}td button{font-size:14px;padding:5px 8px;margin-right:5px}.borrar,[role=alert]{color:#a12722}.ok{color:#12684c}.off{color:#737782}#estado{margin:10px 0;display:block;font-weight:600}
+</style>
+<main><a href="/">← Volver al informe</a><h1>Exclusiones de correo</h1>
+<p>Se aplican a todos los buzones a partir de la próxima recepción. Las reglas no distinguen mayúsculas ni tildes.</p>
+<section><h2>Probar un correo sin descargar archivos</h2>
+<form id="prueba" class="fila"><input name="asunto" placeholder="Asunto del correo" aria-label="Asunto" maxlength="1000"><input name="archivos" placeholder="Nombres de adjuntos separados por ;" aria-label="Adjuntos" maxlength="2000"><button>Probar reglas</button></form>
+<strong id="resultado" role="status"></strong></section>
+<section><h2>Reglas de recepción</h2><p><b>Excluir</b> omite por asunto. <b>Proteger</b> da prioridad al asunto o a un adjunto. <b>Bloqueo privado</b> siempre prevalece y también restringe el análisis histórico.</p>
+<div class="fila"><input id="buscar" type="search" placeholder="Buscar regla" aria-label="Buscar regla"><select id="tipoFiltro" aria-label="Tipo"><option value="">Todos los tipos</option></select><select id="activo" aria-label="Estado"><option value="">Todos los estados</option><option value="1">Activas</option><option value="0">Inactivas</option></select><button class="p" id="nueva">+ Nueva regla</button></div>
+<span id="estado" role="status"></span><div class="tabla"><table><thead><tr><th>Palabra o frase</th><th>Acción</th><th>Coincidencia</th><th>Estado</th><th>Gestionar</th></tr></thead><tbody id="filas"></tbody></table></div></section>
+<dialog id="modal"><form id="edicion"><h2 id="titulo"></h2><label>Acción<select name="tipo"></select></label><label>Palabra o frase<input required maxlength="180" name="termino" autocomplete="off"></label><label>Coincidencia<select name="modo"></select></label><p id="ayuda"></p><div class="fila"><button type="button" id="cancelar">Cancelar</button><button class="p">Guardar cambios</button></div><div role="alert" id="error"></div></form></dialog></main>
+<script>
+const $=s=>document.getElementById(s), f=$('edicion'),modal=$('modal'), tipos=__TIPOS__,modos=__MODOS__;
+let reglas=__REG__,actual;
+function opciones(el,obj){for(const [v,t] of Object.entries(obj))el.add(new Option(t,v))}
+opciones($('tipoFiltro'),tipos);opciones(f.elements.tipo,tipos);opciones(f.elements.modo,modos);
+function modo(){
+ const t=f.elements.tipo.value,m=f.elements.modo;
+ for(const o of m.options)o.disabled=t==='privada'?o.value!=='literal':o.value==='extension'&&t!=='proteger';
+ if(m.selectedOptions[0].disabled)m.value=t==='privada'?'literal':'frase';
+ $('ayuda').textContent={frase:'Busca la palabra o frase completa, en cualquier parte del texto.',prefijo:'Incluye todas las palabras que empiecen por el texto indicado.',codigo:'Acepta el código solo o seguido de números.',extension:'Escribe la extensión sin punto.',literal:'También coincide dentro de otras palabras.'}[m.value];
+}
+f.elements.tipo.onchange=f.elements.modo.onchange=modo;
+function editar(r){actual=r;$('titulo').textContent=r?'Editar regla':'Nueva regla';$('error').textContent='';f.elements.tipo.value=r?.tipo||'omitir';f.elements.modo.value=r?.modo||'frase';f.elements.termino.value=r?.termino||'';modo();modal.showModal();f.elements.termino.focus()}
+$('nueva').onclick=()=>editar(null);$('cancelar').onclick=()=>modal.close();
+const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+function pintar(){
+ const body=$('filas');body.replaceChildren();
+ for(const r of reglas){
+ if(!norm(r.termino).includes(norm($('buscar').value))||($('tipoFiltro').value&&r.tipo!==$('tipoFiltro').value)||($('activo').value&&String(r.activa)!==$('activo').value))continue;
+ const row=body.insertRow();for(const t of [r.termino,tipos[r.tipo],modos[r.modo],r.activa?'Activa':'Inactiva'])row.insertCell().textContent=t;
+ row.cells[3].className=r.activa?'ok':'off';const cell=row.insertCell();
+ for(const [a,t] of [['editar','Editar'],['alternar',r.activa?'Desactivar':'Activar'],['eliminar','Eliminar']]){
+ const b=document.createElement('button');b.textContent=t;cell.append(b);if(a==='eliminar')b.className='borrar';
+ b.onclick=()=>{if(a==='editar')return editar(r);if((a==='eliminar'||r.tipo==='privada')&&!confirm(t+' «'+r.termino+'»?'))return;enviar(a,r,{})};
+ }}
+ $('estado').textContent=body.rows.length+' de '+reglas.length+' reglas · '+reglas.filter(x=>x.activa).length+' activas';
+}
+async function enviar(accion,r,d){
+ try{
+ const res=await fetch('/exclusiones',{method:'POST',headers:{Accept:'application/json'},body:new URLSearchParams({...d,accion,id:r?.id||'',revision:r?.revision||'',token:'__TOKEN__'})});
+ const j=await res.json();if(!res.ok)throw Error(j.mensaje||'Recarga la página.');
+ if(accion==='probar'){$('resultado').textContent=j.resultado;return}
+ reglas=j.reglas;$('resultado').textContent='';modal.close();pintar();$('estado').textContent+=' · Cambios guardados';
+ }catch(e){if(modal.open)$('error').textContent=e.message;else alert(e.message)}
+}
+f.onsubmit=e=>{e.preventDefault();if(actual?.tipo==='privada'&&!confirm('¿Confirmas la modificación del bloqueo privado?'))return;enviar(actual?'editar':'alta',actual,Object.fromEntries(new FormData(f)))};
+$('prueba').onsubmit=e=>{e.preventDefault();enviar('probar',null,Object.fromEntries(new FormData(e.target)))};
+for(const id of ['buscar','tipoFiltro','activo'])$(id).oninput=pintar;pintar();
+</script></html>

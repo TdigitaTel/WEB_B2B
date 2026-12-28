@@ -1,0 +1,3 @@
+# Reutiliza el contenedor OCR del piloto y añade exclusivamente PostgreSQL.
+FROM bu-facturas-local
+RUN pip install --no-cache-dir 'psycopg[binary]>=3.2,<4'
