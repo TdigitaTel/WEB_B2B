@@ -3,7 +3,7 @@ from fastapi import HTTPException
 from .models import OperatorAccess
 
 MODULES = {'labels': 'Albaranes y etiquetas', 'orders': 'Pedidos', 'replenishment': 'Reposición', 'settings': 'Parámetros',
-           'customers': 'Accesos de clientes', 'categories': 'Categorías e imágenes', 'users': 'Accesos de usuarios', 'all_delegations': 'Operar en todas las delegaciones',
+           'customers': 'Accesos de clientes', 'categories': 'Categorías e imágenes', 'agents': 'Agentes', 'users': 'Accesos de usuarios', 'all_delegations': 'Operar en todas las delegaciones',
            'incident_supervise':'Incidencias · gestionar procesos autorizados',
            'incident_config':'Incidencias · configurar flujos y responsables'}
 
@@ -22,7 +22,7 @@ def permissions_for(user, db):
     # Compatibilidad mientras se trasladan cuentas existentes; las cuentas nuevas
     # tienen siempre un registro y deniegan por defecto los módulos no asignados.
     if access is None:
-        return {**{key:not key.startswith('incident_') for key in MODULES}, 'incident_access':True, 'incident_create':True, 'incident_delete':False}
+        return {**{key:not key.startswith('incident_') and key != 'agents' for key in MODULES}, 'incident_access':True, 'incident_create':True, 'incident_delete':False}
     return {**{key: access.permissions.get(key) is True for key in MODULES}, 'incident_access':True, 'incident_create':True,'incident_delete':rpa_incident_delete(user,access)}
 
 
@@ -37,6 +37,7 @@ def check_operator_path(user, db, path, method):
     module = None
     for prefix, key in (
         ('/api/v1/store/operator-access', 'users'),
+        ('/api/v1/store/agents', 'agents'),
         ('/api/v1/store/label-settings', 'settings'),
         ('/api/v1/store/delivery-labels', 'labels'),
         ('/api/v1/store/purchase-labels', 'labels'),

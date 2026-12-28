@@ -1,0 +1,93 @@
+omitir,frase,retirada de efectivo
+omitir,frase,retiradas de efectivo
+omitir,frase,reintegro de efectivo
+omitir,frase,retirada de cajero
+omitir,frase,remesa
+omitir,frase,ficha
+omitir,frase,fichas
+omitir,frase,extracto bancario
+omitir,frase,extractos bancarios
+omitir,frase,arqueo de caja
+omitir,frase,tarifa
+omitir,frase,tarifas
+omitir,frase,proyecto
+omitir,frase,proyectos
+omitir,frase,cotización
+omitir,frase,cotizaciones
+omitir,frase,lista de precios
+omitir,frase,listado de precios
+omitir,frase,actualización de precios
+omitir,frase,catálogo comercial
+omitir,frase,catálogos comerciales
+omitir,frase,oferta comercial
+omitir,frase,ofertas comerciales
+omitir,frase,felicitaciones
+omitir,frase,felicitación
+omitir,frase,feliz navidad
+omitir,frase,felices fiestas
+omitir,frase,feliz año nuevo
+omitir,frase,feliz cumpleaños
+omitir,frase,felicitación navideña
+omitir,frase,tarjeta navideña
+omitir,frase,postal navideña
+omitir,frase,saludos navideños
+omitir,frase,newsletter
+omitir,frase,boletín de noticias
+omitir,frase,invitación a webinar
+omitir,frase,invitación a seminario
+omitir,frase,encuesta de satisfacción
+omitir,frase,oferta de empleo
+omitir,frase,curriculum vitae
+omitir,frase,confirmación de asistencia
+omitir,frase,recordatorio de webinar
+omitir,frase,remesas
+omitir,frase,pagos
+omitir,frase,remesa bancaria
+omitir,frase,remesa de pago
+omitir,frase,justificante de pago
+omitir,frase,comprobante de pago
+omitir,frase,aviso de pago
+omitir,frase,confirmación de pago
+omitir,frase,orden de pago
+omitir,frase,relación de pagos
+proteger,prefijo,factur
+proteger,prefijo,albaran
+proteger,prefijo,pedid
+proteger,prefijo,abono
+proteger,prefijo,rectificativ
+proteger,prefijo,proforma
+proteger,prefijo,invoice
+proteger,prefijo,order
+proteger,frase,delivery note
+proteger,frase,delivery notes
+proteger,frase,credit note
+proteger,frase,credit notes
+proteger,frase,nota de credito
+proteger,frase,nota de entrega
+proteger,prefijo,reembolso
+proteger,prefijo,devolucion
+proteger,prefijo,entrega
+proteger,prefijo,suministro
+proteger,prefijo,expedicion
+proteger,prefijo,mercancia
+proteger,frase,documentacion comercial
+proteger,codigo,fra
+proteger,codigo,fras
+proteger,codigo,fac
+proteger,codigo,fct
+proteger,codigo,fact
+proteger,codigo,frae
+proteger,codigo,alb
+proteger,codigo,al
+proteger,codigo,ped
+proteger,codigo,fv
+proteger,codigo,inv
+proteger,codigo,po
+proteger,codigo,ft
+proteger,codigo,fa
+proteger,codigo,al b
+proteger,codigo,f
+proteger,extension,xml
+proteger,extension,xsig
+proteger,extension,zip
+proteger,extension,p7m
