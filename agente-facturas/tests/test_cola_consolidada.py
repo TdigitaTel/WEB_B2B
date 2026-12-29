@@ -58,8 +58,9 @@ class TestColaConsolidada(TestCase):
             fila = dict(sha256=sha256(pdf), ruta_destino=str(pdf.relative_to(salida)),
                         clasificacion="factura_proveedor", estado="Clasificado",
                         emisor_nombre="Proveedor", emisor_nif="B12345678",
-                        destinatario_nif="B15794092", fecha_documento="2026-12-18",
+                        destinatario_nif="B15794092", destinatario_nombre="Bermúdez Ulloa", fecha_documento="2026-12-18",
                         numero_documento="F", estado_detalle="Detalle corroborado",
+                        base_imponible="100", iva="21", importe_total="121", validacion_importes="Cuadra", tabla_completa_detalle=True,
                         lineas_materiales=[{"referencia_material":"R1", "cantidad":"1", "estado_linea":"Corroborada"}])
             db, sp = MagicMock(), MagicMock()
             sp.drive, sp.raiz = "drive", "root"
@@ -71,7 +72,7 @@ class TestColaConsolidada(TestCase):
             sp.huella_remota.return_value = fila["sha256"]
             sp.hijos.return_value = []
             destino = MagicMock(return_value="proveedor")
-            incompleto = dict(fila, estado="Clasificado - revisar")
+            incompleto = dict(fila, estado="Clasificado - revisar", importe_total="")
             self.assertEqual(resolver_entrada(db, sp, incompleto, datos_publicables(incompleto, salida),
                                               salida, destino), "pendiente")
             sp.obtener.assert_not_called()
