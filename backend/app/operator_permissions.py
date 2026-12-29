@@ -38,6 +38,7 @@ def check_operator_path(user, db, path, method):
     for prefix, key in (
         ('/api/v1/store/operator-access', 'users'),
         ('/api/v1/store/agents', 'agents'),
+        ('/api/v1/store/agent-settings', 'settings'),
         ('/api/v1/store/label-settings', 'settings'),
         ('/api/v1/store/delivery-labels', 'labels'),
         ('/api/v1/store/purchase-labels', 'labels'),

@@ -27,12 +27,14 @@ def preparar():
             activa boolean NOT NULL DEFAULT false,
             intervalo_minutos integer NOT NULL DEFAULT 60 CHECK (intervalo_minutos BETWEEN 5 AND 10080),
             ultima_ejecucion timestamptz)""")
+        db.execute("ALTER TABLE bu_pipeline.configuracion_agente ADD COLUMN IF NOT EXISTS fecha_desde date")
+        db.execute("ALTER TABLE bu_pipeline.configuracion_agente ADD COLUMN IF NOT EXISTS fecha_hasta date")
         db.execute("INSERT INTO bu_pipeline.configuracion_agente(id) VALUES (true) ON CONFLICT DO NOTHING")
 
 
 def estado():
     with conexion() as db:
-        row = db.execute("SELECT activa, intervalo_minutos, ultima_ejecucion FROM bu_pipeline.configuracion_agente WHERE id=true").fetchone()
+        row = db.execute("SELECT activa, intervalo_minutos, ultima_ejecucion, fecha_desde, fecha_hasta FROM bu_pipeline.configuracion_agente WHERE id=true").fetchone()
     if row is None:
         raise ValueError("Falta la configuración del agente.")
     with _lock:
@@ -41,48 +43,67 @@ def estado():
         error = _error
     return {"activa": row[0], "intervalo_minutos": row[1],
             "ultima_ejecucion": row[2].isoformat() if row[2] else None,
+            "fecha_desde": row[3].isoformat() if row[3] else None,
+            "fecha_hasta": row[4].isoformat() if row[4] else None,
             "en_curso": en_curso, "ultimo_codigo": codigo,
             "error": error, "servicio_configurado": os.getenv("SHAREPOINT_PUBLICAR", "").lower() == "true"}
 
 
-def programar(activa, intervalo):
+def validar_fechas(desde, hasta, obligatorio=False):
+    if not desde and not hasta and not obligatorio:
+        return None, None
+    if not desde or not hasta:
+        raise ValueError("Indica las dos fechas del rango.")
+    try:
+        inicio, fin = date.fromisoformat(desde), date.fromisoformat(hasta)
+    except (ValueError, TypeError) as error:
+        raise ValueError("Indica fechas válidas.") from error
+    if inicio.isoformat() != desde or fin.isoformat() != hasta or inicio > fin:
+        raise ValueError("La fecha desde debe ser anterior o igual a la fecha hasta.")
+    return inicio, fin
+
+
+def programar(activa, intervalo, desde=None, hasta=None):
     if type(activa) is not bool or not 5 <= intervalo <= 10080:
         raise ValueError("El intervalo debe estar entre 5 minutos y 7 días.")
+    inicio, fin = validar_fechas(desde, hasta, obligatorio=activa)
     with conexion() as db:
-        db.execute("UPDATE bu_pipeline.configuracion_agente SET activa=%s, intervalo_minutos=%s WHERE id=true", (activa, intervalo))
+        db.execute("""UPDATE bu_pipeline.configuracion_agente
+            SET activa=%s, intervalo_minutos=%s, fecha_desde=%s, fecha_hasta=%s WHERE id=true""",
+            (activa, intervalo, inicio, fin))
     return estado()
 
 
-def ejecutar(fecha=None, automatico=False):
+def ejecutar(fecha=None, hasta=None, automatico=False):
     global _proceso, _error
-    if automatico:
-        with conexion() as db:
-            row = db.execute("SELECT activa FROM bu_pipeline.configuracion_agente WHERE id=true").fetchone()
-        if not row or not row[0]:
-            return False
     if os.getenv("SHAREPOINT_PUBLICAR", "").lower() != "true":
         if automatico:
             return False
         raise ValueError("El procesamiento está desactivado en la configuración del servidor.")
-    if fecha:
-        date.fromisoformat(fecha)
+    if not automatico:
+        validar_fechas(fecha, hasta)
     with _lock:
         if _proceso is not None and _proceso.poll() is None:
+            if automatico:
+                return False
             raise ValueError("Ya hay un procesamiento en curso.")
         with conexion() as db:
             if automatico:
                 row = db.execute("""UPDATE bu_pipeline.configuracion_agente SET ultima_ejecucion=now()
-                    WHERE id=true AND activa=true AND (ultima_ejecucion IS NULL OR
-                    ultima_ejecucion + intervalo_minutos * interval '1 minute' <= now()) RETURNING id""").fetchone()
+                    WHERE id=true AND activa=true AND fecha_desde IS NOT NULL AND fecha_hasta IS NOT NULL
+                    AND (ultima_ejecucion IS NULL OR
+                    ultima_ejecucion + intervalo_minutos * interval '1 minute' <= now())
+                    RETURNING fecha_desde, fecha_hasta""").fetchone()
                 if not row:
                     return False
+                fecha, hasta = row[0].isoformat(), row[1].isoformat()
             else:
                 db.execute("UPDATE bu_pipeline.configuracion_agente SET ultima_ejecucion=now() WHERE id=true")
         salida = Path("/salida")
         salida.mkdir(parents=True, exist_ok=True)
         args = [sys.executable, "-m", "app.documentos_ia.flujo_sharepoint"]
         if fecha:
-            args += ["--fecha", fecha]
+            args += ["--fecha", fecha, "--hasta", hasta]
         try:
             with (salida / "ejecucion-agente.log").open("ab") as log:
                 _proceso = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, close_fds=True)
