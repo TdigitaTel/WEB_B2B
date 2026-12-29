@@ -15,7 +15,7 @@ from .models import User
 router = APIRouter(prefix="/api/v1/store/agents/documentos", tags=["Agentes"])
 BASE = "/api/v1/store/agents/documentos"
 GET_PATHS = {"", "historial", "exclusiones", "memoria", "revisar", "version-informe",
-             "estado-sincronizacion", "control-agente", "informe_procesamiento.html", "registro_documentos.xlsx",
+             "estado-sincronizacion", "control-agente", "registro-agente", "informe_procesamiento.html", "registro_documentos.xlsx",
              "registro_documentos.csv", "detalle_materiales.csv"}
 POST_PATHS = {"exclusiones", "guardar", "sincronizar", "correo-bu", "programacion-agente", "ejecutar-agente"}
 

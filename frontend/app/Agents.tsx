@@ -12,6 +12,7 @@ export default function Agents() {
   const [intervalo, setIntervalo] = useState(60);
   const [fecha, setFecha] = useState("");
   const [mensaje, setMensaje] = useState("");
+  const [registro, setRegistro] = useState<string|null>(null);
   const [ocupado, setOcupado] = useState(false);
   const cargar = useCallback(async () => {
     const respuesta = await fetch(`${base}/control-agente`, {credentials:"include", cache:"no-store"});
@@ -65,6 +66,12 @@ export default function Agents() {
       </div>
       {activa && <p>Al activar la programación, la primera ejecución puede comenzar de inmediato.</p>}
       {mensaje && <p role="status">{mensaje}</p>}
+      <details onToggle={event=>{if (event.currentTarget.open) void fetch(`${base}/registro-agente`, {credentials:"include", cache:"no-store"})
+        .then(async r=>{if (!r.ok) throw new Error("No se pudo consultar el registro."); setRegistro(await r.text());})
+        .catch(e=>setRegistro(e.message));}}>
+        <summary>Ver registro de ejecución</summary>
+        <pre style={{whiteSpace:"pre-wrap", maxHeight:"20rem", overflow:"auto"}}>{registro || "Cargando…"}</pre>
+      </details>
       {estado?.ultimo_codigo != null && <p>Última ejecución: {estado.ultimo_codigo === 0 ? "finalizada" : "finalizada con error; consulta el historial"}.</p>}
       <iframe title="Procesamiento de E-mails - Facturas y Albaranes" src={`${base}/`}
         style={{width:"100%", minHeight:"85vh", border:0, borderRadius:"8px", background:"white"}} />
