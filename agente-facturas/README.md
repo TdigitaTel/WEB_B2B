@@ -1,7 +1,9 @@
-# Agente de facturas y albaranes
+# Procesamiento de E-mails: facturas y albaranes
 
-Integración en curso para la rama de desarrollo del B2B. El código procede del proyecto actual del agente.
+El contenedor del agente se configura únicamente en desarrollo y utiliza la base PostgreSQL del B2B en el esquema `bu_pipeline`. El editor se integra en **Agentes** y solo está disponible para usuarios autorizados del B2B. El contenedor no publica puertos hacia la red.
 
-El menú todavía es informativo. Están pendientes la conexión segura de la interfaz, el contenedor independiente, la programación configurable y el procedimiento validado para migrar el historial a `bu_pipeline` en PostgreSQL del B2B. No ejecutar las utilidades heredadas de `scripts/` contra desarrollo o producción sin revisar y adaptar.
+La ejecución periódica está desactivada por defecto y se configura desde la pantalla del agente. Ejecutar el proceso requiere que `SHAREPOINT_PUBLICAR=true` esté configurado en el archivo de entorno de desarrollo; no se inicia ninguna recepción ni sincronización en el arranque. Cuando se habilita la programación, la primera ejecución puede comenzar inmediatamente. El procesamiento sin fecha indicada utiliza los correos del día anterior.
 
-La migración se preparará sin modificar SharePoint y sin guardar credenciales ni datos de documentos en Git. La ejecución automática debe quedar desactivada inicialmente.
+`BU_REPOSITORIO` identifica el historial consolidado migrado y debe conservar su valor para que se muestre la misma información. Las credenciales se obtienen del mismo archivo de entorno del B2B; no se guardan en este repositorio. Los archivos de salida y registros nuevos se conservan en el volumen de desarrollo del agente.
+
+Las utilidades heredadas de `scripts/` corresponden al agente original y no forman parte del despliegue. El procedimiento de migración a desarrollo se encuentra en `ops/migrar-agente-desarrollo.sh`.

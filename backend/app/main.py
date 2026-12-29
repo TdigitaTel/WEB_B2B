@@ -54,6 +54,8 @@ from .schemas import CartItemIn, CartItemUpdate, CustomerAccessReset, ExternalSt
 from .services import PostgresCatalogService, ensure_catalog_products, product_view
 
 app = FastAPI(title="Bermúdez B2B API", version="1.0.0", openapi_url="/api/v1/openapi.json", docs_url="/docs")
+from .agent_proxy import router as agent_proxy_router
+app.include_router(agent_proxy_router)
 app.include_router(category_import_router)
 from .manual_classification import router as manual_classification_router
 app.include_router(manual_classification_router)
