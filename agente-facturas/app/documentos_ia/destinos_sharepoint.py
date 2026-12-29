@@ -7,6 +7,7 @@ se publican. La carpeta 04 incluye cualquier PDF sin tipo identificado.
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from decimal import Decimal, InvalidOperation
 import re
 
 from .almacenamiento import nombre_seguro, sha256
@@ -125,7 +126,7 @@ def plan_proveedor(fila):
         return DestinoDocumento(huella, archivo, NO_IDENTIFICADAS, "", "", "", "", temporal)
 
     proveedor = nombre_seguro(fila.get("emisor_nombre") or nif)[:75] + " - " + nif
-    if (estado == "Clasificado" and fila.get("estado_detalle") != "Detalle no analizado"
+    if (procesable_con_avisos(fila, estado) and fila.get("estado_detalle") != "Detalle no analizado"
             and clase in TIPOS_PROVEEDOR and numero and fecha):
         fichero = nombre_seguro(numero) + "_" + fecha.isoformat() + ".pdf"
         return DestinoDocumento(huella, archivo, PROCESADAS, nif, proveedor, tipo, str(fecha.year), fichero)
@@ -134,6 +135,36 @@ def plan_proveedor(fila):
     # si varios PDFs contienen el mismo número provisional.
     return DestinoDocumento(huella, archivo, REVISION, nif, proveedor, tipo,
                             str(fecha.year) if fecha else "Sin fecha", temporal)
+
+
+def procesable_con_avisos(fila, estado):
+    """Permite archivar dudas sin dar por válidos datos incompletos."""
+    if estado not in ("Revisar", "Clasificado") or fila.get("estado_detalle") == "Detalle no analizado":
+        return False
+    if any(not str(fila.get(campo) or "").strip() for campo in
+           ("emisor_nombre", "emisor_nif", "destinatario_nombre", "destinatario_nif",
+            "numero_documento", "fecha_documento")):
+        return False
+    if fila.get("estado_versiones") in ("Versiones con diferencias", "Equivalencia por comprobar"):
+        return False
+    if fila.get("clasificacion") == "factura_proveedor" and not str(fila.get("validacion_importes") or "").startswith("Cuadra"):
+        return False
+    if fila.get("clasificacion") == "factura_proveedor" and any(
+        fila.get(campo) in (None, "") for campo in ("base_imponible", "iva", "importe_total")
+    ):
+        return False
+    lineas = fila.get("lineas_materiales") or []
+    if not lineas or fila.get("tabla_completa_detalle") is not True:
+        return False
+    for linea in lineas:
+        if not any(str(linea.get(k) or "").strip() for k in ("referencia_material", "descripcion_material")):
+            return False
+        try:
+            if not Decimal(str(linea.get("cantidad")).replace(",", ".")).is_finite():
+                return False
+        except (InvalidOperation, ValueError):
+            return False
+    return True
 
 
 def datos_publicables(fila, salida, archivo_verificado=None):
@@ -165,6 +196,8 @@ def estado_y_carpeta(fila):
     datos = plan_proveedor(fila)
     if datos and datos.estado == NO_IDENTIFICADAS:
         return "No identificada", motivo or "Falta identificar fiscalmente al proveedor o destinatario", NO_IDENTIFICADAS
+    if estado == "Revisar" and datos and datos.estado == PROCESADAS:
+        return "Clasificado", motivo, PROCESADAS
     if estado == "Clasificado":
         if datos_completos(fila, datos):
             return estado, motivo, PROCESADAS
