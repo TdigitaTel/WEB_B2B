@@ -92,6 +92,6 @@ jobs:
           cache: pip
           cache-dependency-path: agente-facturas/requirements.txt
       - run: pip install -r requirements.txt
-      - run: pytest -q
+      - run: python -m pytest -q
       - name: Comprobar imagen del agente
         run: docker build -t webb2b-agente-test .
