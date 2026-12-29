@@ -86,11 +86,12 @@ class TestReintentos(TestCase):
                 ia.reset_mock()
                 resumen = pipeline.procesar(entrada, salida, configuracion.MODELO_PREDETERMINADO, "ficticia", 100,
                                              pdf_visual=True, detalle_materiales=True, reprocesar_pendientes=True)
-                ia.assert_called_once()
-                self.assertEqual(ia.call_args.args[0].resolve(), b.resolve())
+                # La extracción previa incluye propuestas por corroborar;
+                # debe esperar revisión humana sin volver a consumir IA.
+                ia.assert_not_called()
                 segunda.assert_not_called()
-                self.assertEqual(resumen["llamadas_api_intentadas"], 1)
+                self.assertEqual(resumen["llamadas_api_intentadas"], 0)
                 db = preparar_cache_pruebas(salida/"estado_documentos.sqlite3")
                 historicos = db.execute("SELECT COUNT(*) FROM analisis WHERE sha256=? AND version LIKE ?", (sha256(b), "%-historico-%")).fetchone()[0]
-                self.assertGreaterEqual(historicos, 1)
+                self.assertEqual(historicos, 0)
                 db.close()

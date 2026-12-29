@@ -14,10 +14,18 @@ from .estado_informe import estado_documento_informe
 from .base_datos import SQL_GUARDAR_ANALISIS
 
 
+def tiene_recomendaciones(fila):
+    """Una propuesta visible espera decisión humana, no otra llamada de IA."""
+    from .corroborar_bu import candidatos
+    return bool(candidatos(fila) or any(candidatos(linea, True) for linea in fila.get("lineas_materiales") or []))
+
+
 def seleccionar_reintentos(filas):
     """Selecciona cada PDF incompleto, una vez, después de las reglas locales."""
     huellas = set()
     for fila in filas:
+        if tiene_recomendaciones(fila):
+            continue
         if fila.get("estado") in ("Duplicado contenido", "Duplicado equivalente"):
             continue
         if fila.get("estado_versiones") == "Versiones con diferencias":

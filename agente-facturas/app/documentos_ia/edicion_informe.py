@@ -53,6 +53,8 @@ def campos_por_revisar(datos, campos, linea=False):
             "pedido_bermudez_impreso": ("pedido no comprobado",),
         }
     pendientes = {campo for campo in campos if any(texto in motivo for texto in reglas.get(campo, ()))}
+    if not linea:
+        pendientes -= {c.strip() for c in str(datos.get("campos_confirmados_memoria") or "").split("|")}
     if not linea and "tabla_completa_detalle" in campos and datos.get("lineas_materiales") and datos.get("tabla_completa_detalle") is not True:
         pendientes.add("tabla_completa_detalle")
     return pendientes

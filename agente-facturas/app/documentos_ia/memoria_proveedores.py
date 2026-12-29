@@ -389,6 +389,47 @@ def nombres_confirmados_memoria(db):
     return {nif: next(iter(candidatos.values())) for nif, candidatos in nombres.items() if len(candidatos) == 1}
 
 
+def nifs_confirmados_memoria(db):
+    """Agrupa confirmaciones humanas por proveedor y documento comercial."""
+    confirmados = defaultdict(lambda: defaultdict(set))
+    for nif, identidad, contenido in db.execute(
+        "SELECT nif,identidad,datos FROM memoria_proveedor_observaciones"
+    ).fetchall():
+        try:
+            for campo, valor in json.loads(contenido).get("pistas", []):
+                if campo == "campo_revisado" and valor in ("emisor_nif", "destinatario_nif"):
+                    confirmados[nif][valor].add(identidad)
+        except (ValueError, TypeError):
+            continue
+    return confirmados
+
+
+def nifs_aplicables_memoria(fila, confirmados):
+    """Solo reutiliza un valor propuesto tras dos facturas distintas previas."""
+    from .corroborar_bu import candidatos
+    from .revisiones import propuesta
+    if str(fila.get("origen_analisis") or "").startswith(("Error API", "Sin análisis")):
+        return {}
+    if fila.get("clasificacion") in ("otro", "factura_propia", "albaran_propio"):
+        return {}
+    avisos = candidatos(fila)
+    emisor = normalizar_nif(propuesta(fila, "emisor_nif"))
+    receptor = normalizar_nif(propuesta(fila, "destinatario_nif"))
+    if not emisor or emisor == NIF_PROPIO or receptor != NIF_PROPIO:
+        return {}
+    temporal = dict(fila, emisor_nif=emisor, destinatario_nif=receptor)
+    if temporal.get("clasificacion") in (None, "", "pendiente"):
+        temporal["clasificacion"] = "albaran_proveedor" if temporal.get("tipo_documento") == "albaran" else "factura_proveedor"
+    identidad = identidad_fila(temporal)
+    if not identidad:
+        return {}
+    ya_revisados = set(str(fila.get("campos_revisados_manualmente") or "").split(" | "))
+    valores = {"emisor_nif": emisor, "destinatario_nif": receptor}
+    return {campo: valores[campo] for campo in valores
+            if campo in avisos and campo not in ya_revisados
+            and len(confirmados.get(emisor, {}).get(campo, set()) - {identidad[1]}) >= 2}
+
+
 def completar_nombre_memoria(fila, nombres):
     """Aplica datos maestros humanos por NIF confirmado, también sin llamada IA."""
     from .nombres_proveedores import nombre_visual, sin_incidencia_nombre

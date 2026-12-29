@@ -7,7 +7,7 @@ rutas privadas relativas. No requiere un servidor ni conexión a Internet.
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from decimal import Decimal
 from decimal import InvalidOperation
 from pathlib import Path
@@ -54,6 +54,17 @@ def importe_para_informe(valor: object, moneda: object = "") -> str:
         return "—"
 
 
+def pedido_sin_confirmar(fila):
+    """Una ausencia solo se cierra cuando alguien confirma el campo vacío."""
+    clase = str(fila.get("clasificacion") or "")
+    if clase in ("otro", "factura_propia", "albaran_propio"):
+        return False
+    if not (clase.endswith("_proveedor") or identidad_destinatario_pedido(fila)):
+        return False
+    revisados = {c.strip() for c in str(fila.get("campos_revisados_manualmente") or "").split("|")}
+    return ("pedido_bermudez_impreso" not in revisados and
+            not any(str(fila.get(c) or "").strip() for c in
+                    ("pedido_bermudez_impreso", "pedidos_bermudez_candidatos", "pedido_propuesto")))
 def enlace_pdf_informe(salida: Path, ruta: object) -> str:
     """Construye únicamente enlaces relativos a PDF archivados en el piloto.
 
@@ -82,7 +93,7 @@ def estado_visible(fila):
         return estado_operativo(estado), motivo
     estado, motivo, carpeta = estado_y_carpeta(fila)
     from .destinos_sharepoint import PROCESADAS
-    if carpeta == PROCESADAS and estado_documento_informe(fila)[0] == "Revisar":
+    if carpeta == PROCESADAS and estado_documento_informe(fila)[0] in ("Pendiente", "Revisar"):
         return INCIDENCIA, motivo
     return estado, motivo
 
@@ -377,6 +388,7 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
     # Coloca las incidencias al principio, aunque la cabecera fuera correcta.
     orden = {"No identificada": 0, INCIDENCIA: 1, "Clasificado": 2, "Duplicado": 3}
     incidencias = []
+    revisiones_por_tipo = defaultdict(list)
     documentos_por_estado = Counter()
     pdf_en_lista_atencion = Counter()
     tabla = []
@@ -555,6 +567,23 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
         elif huella in originales_editables:
             revision_manual = boton_modificar(f"editar-cabecera-{originales_editables[huella]}", "Modificar documento original")
         pendientes_bu=candidatos_bu(fila)
+        sin_pedido = pedido_sin_confirmar(fila)
+        tipos_revision = set()
+        if sin_pedido or "pedido_bermudez_impreso" in pendientes_bu:
+            tipos_revision.add("Pedido sin localizar o por comprobar")
+        if any(c in pendientes_bu for c in ("emisor_nif", "destinatario_nif", "emisor_nombre", "destinatario_nombre")):
+            tipos_revision.add("Proveedor o destinatario")
+        if any(c in pendientes_bu for c in ("base_imponible", "iva", "importe_total")) or (fila.get("validacion_importes") or "").startswith(("Revisar", "Importes incompletos")):
+            tipos_revision.add("Importes e impuestos")
+        if any(l.get("estado_linea") == "Revisar" for l in (fila.get("lineas_materiales") or [])) or fila.get("estado_detalle") == "Revisar detalle":
+            tipos_revision.add("Detalle de materiales")
+        if requiere_atencion and not tipos_revision:
+            tipos_revision.add("Otros datos por revisar")
+        for categoria_revision in sorted(tipos_revision):
+            revisiones_por_tipo[categoria_revision].append(
+                f'<li><a class="ir-incidencia" href="#documento-{indice}" data-documento="documento-{indice}" '
+                f'data-estado-atencion="{h(estado)}">{h(tipo)} {h(numero)} · {h(fila.get("emisor_nombre") or "Proveedor sin identificar")}</a></li>'
+            )
         if permite_modificar(fila):
             revision_manual+=control(fila)
             if fila.get("tipo_sugerido_bu"):
@@ -581,6 +610,9 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
                        if emisor_propuesto else "—")
         emisor_html=rojo(pendientes_bu,"emisor_nombre",emisor_html)
         pedido_html=rojo(pendientes_bu,"pedido_bermudez_impreso",pedido_html)
+        if sin_pedido:
+            pedido_html = ('<span class="dato-propuesto" style="color:#ad1824">Pedido no localizado · revisar</span>'
+                           '<small>En Modificar, indica el número o confirma que no aparece dejando el campo vacío.</small>')
         if "numero_documento" in pendientes_bu:
             numero_html+=rojo(pendientes_bu,"numero_documento","")
         fechas_pdf = [{"procesado": dia_procesamiento(v.get("fecha_procesamiento")),
@@ -659,6 +691,16 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
         '<ul class="incidencias-lista">' + "".join(incidencias) + '</ul></details>'
         if incidencias else ""
     )
+    if revisiones_por_tipo:
+        grupos = "".join(
+            f'<details><summary>{h(tipo)} ({len(items)})</summary><ul class="incidencias-lista">{"".join(items)}</ul></details>'
+            for tipo, items in sorted(revisiones_por_tipo.items())
+        )
+        lista_incidencias += ('<details class="panel-incidencias" id="revisiones-tipificadas">'
+                              '<summary>Documentos por revisar, agrupados por motivo</summary>'
+                              '<p>Abre cada documento y acepta o corrige sus datos. Para confirmar que no aparece pedido, deja vacío el campo Pedido BU y guarda.</p>'
+                              '<p>Tras confirmar un NIF en dos facturas distintas del proveedor, se reutiliza solo si coincide con la propuesta. Cada documento conserva sus propios importes y números.</p>'
+                              + grupos + '</details>')
     boton_incidencias = (
         '<button type="button" id="ver-incidencias" class="boton-incidencias">Ver Pendientes Revision</button>'
         if incidencias_total else ""

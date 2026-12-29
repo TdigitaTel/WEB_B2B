@@ -84,12 +84,42 @@ def plan_proveedor(fila):
     04: posible factura/albarán recibido por BU, sin identidad completa.
     03: el duplicado solo deja procedencia en PostgreSQL; no se copia otro PDF.
     """
+    original = fila
     clase = fila.get("clasificacion")
     estado = estado_documento_informe(fila)[0]
     if estado == "Duplicado" or clase in ("factura_propia", "albaran_propio", "otro"):
         return None
 
     candidatos = candidatos_visuales(fila)
+    # Las propuestas se usan solo como datos provisionales de archivo. No se
+    # escriben en la extracción ni se registran como revisión humana.
+    if not str(fila.get("origen_analisis") or "").startswith(("Error API", "Sin análisis")):
+        vista = dict(fila)
+        from .revisiones import propuesta
+        for campo in ("emisor_nif", "destinatario_nif", "emisor_nombre", "destinatario_nombre",
+                      "numero_documento", "fecha_documento", "base_imponible", "iva", "importe_total"):
+            if vista.get(campo) in (None, "") and propuesta(fila, campo):
+                vista[campo] = propuesta(fila, campo)
+        if vista.get("tipo_documento") not in TIPOS_DOCUMENTO and candidatos.get("tipo_documento") in TIPOS_DOCUMENTO:
+            vista["tipo_documento"] = candidatos["tipo_documento"]
+        if (clase in (None, "", "pendiente") and vista.get("tipo_documento") in ("factura", "factura_rectificativa", "albaran")
+                and normalizar_nif(vista.get("destinatario_nif")) == NIF_PROPIO
+                and normalizar_nif(vista.get("emisor_nif")) not in ("", NIF_PROPIO)):
+            vista["clasificacion"] = "albaran_proveedor" if vista["tipo_documento"] == "albaran" else "factura_proveedor"
+            vista["estado"] = "Clasificado - revisar"
+        if vista != original:
+            if vista.get("estado") == "Pendiente" and vista.get("clasificacion") in TIPOS_PROVEEDOR:
+                vista["estado"] = "Clasificado - revisar"
+            if vista.get("clasificacion") == "factura_proveedor" and not str(vista.get("validacion_importes") or "").startswith("Cuadra"):
+                try:
+                    base, iva, total = (Decimal(str(vista.get(c) or "").replace(",", ".")) for c in ("base_imponible", "iva", "importe_total"))
+                    if all(n.is_finite() for n in (base, iva, total)) and abs(base + iva - total) <= Decimal(".02"):
+                        vista["validacion_importes"] = "Cuadra (provisional)"
+                except InvalidOperation:
+                    pass
+            fila = vista
+            clase = fila.get("clasificacion")
+            estado = estado_documento_informe(fila)[0]
     tipo = (TIPOS_PROVEEDOR.get(clase) or TIPOS_DOCUMENTO.get(fila.get("tipo_documento"))
             or TIPOS_DOCUMENTO.get(candidatos.get("tipo_documento")))
     if not tipo:
@@ -190,10 +220,12 @@ def estado_y_carpeta(fila):
     estado, motivo = estado_documento_informe(fila)
     if estado == "Duplicado":
         return estado, motivo, DUPLICADAS
+    datos = plan_proveedor(fila)
+    if datos and datos.estado == PROCESADAS and estado in ("Pendiente", "Revisar"):
+        return "Clasificado", motivo, PROCESADAS
     if (fila.get("clasificacion") not in ("factura_proveedor","factura_propia","albaran_proveedor","albaran_propio","otro")
             and fila.get("clasificacion_manual") not in ("factura","albaran","otro")):
         return "No identificada", motivo or "Falta identificar el tipo de documento", NO_IDENTIFICADAS
-    datos = plan_proveedor(fila)
     if datos and datos.estado == NO_IDENTIFICADAS:
         return "No identificada", motivo or "Falta identificar fiscalmente al proveedor o destinatario", NO_IDENTIFICADAS
     if estado == "Revisar" and datos and datos.estado == PROCESADAS:

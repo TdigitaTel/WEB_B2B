@@ -9,7 +9,7 @@ from .revisiones import cargar_ronda, aplicar_revisiones, clave_linea
 from .sincronizacion_sharepoint import bloqueo_repositorio
 from .detalle_postgres import COLUMNAS, leer_lineas
 from .exportar_csv import escribir_csv_materiales
-from .reintentos import conservar_cache
+from .reintentos import conservar_cache, tiene_recomendaciones
 from .materiales import leer_pdf, validar_materiales, analizar_materiales_ia
 from .almacenamiento import sha256
 from .versiones_documento import DUPLICADO
@@ -222,6 +222,8 @@ def ejecutar(db,args):
         for i,(raw,f) in enumerate(zip(filas,vistas,strict=True)):
             h=f.get('sha256')
             if not elegible(f,args.solo_factura) or h in vistos:
+                continue
+            if tiene_recomendaciones(f):
                 continue
             if getattr(args,'desde_pdf',False) and f.get('lineas_materiales'):
                 continue

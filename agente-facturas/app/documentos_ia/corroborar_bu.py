@@ -15,6 +15,7 @@ def candidatos(d,linea=False):
         if 'número del documento no corroborado' in motivo:avisos.add('numero_documento')
         if 'sin conciliación' in motivo:avisos.update(('base_imponible','importe_total','iva'))
     manual=set(str(d.get('campos_revisados_manualmente_linea' if linea else 'campos_revisados_manualmente') or '').split(' | '))
+    if not linea:manual.update(str(d.get('campos_confirmados_memoria') or '').split(' | '))
     out={}
     for c in campos:
         if c in manual or c in ('reprocesar','clasificacion_manual','tabla_completa_detalle'):continue
