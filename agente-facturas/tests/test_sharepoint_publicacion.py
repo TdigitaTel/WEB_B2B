@@ -19,15 +19,16 @@ class TestSharePoint(TestCase):
             archivo.write_bytes(b"PDF de prueba")
             fila = dict(clasificacion="factura_proveedor", estado="Clasificado",
                        emisor_nif="B12345678", emisor_nombre="Proveedor SA",
-                       destinatario_nif="B15794092", fecha_documento="2026-12-18",
+                       destinatario_nif="B15794092", destinatario_nombre="Bermúdez Ulloa", fecha_documento="2026-12-18",
                        numero_documento="F-1", estado_detalle="Detalle corroborado",
+                       base_imponible="100", iva="21", importe_total="121", validacion_importes="Cuadra", tabla_completa_detalle=True,
                        lineas_materiales=[{"referencia_material":"R1", "cantidad":"1", "estado_linea":"Corroborada"}], sha256=sha256(archivo),
                        ruta_destino=str(archivo.relative_to(salida)))
             datos = datos_publicables(fila, salida)
             self.assertEqual(datos.estado, PROCESADAS)
             self.assertEqual((datos.nif, datos.proveedor, datos.tipo, datos.anio, datos.fichero),
                              ("B12345678", "Proveedor SA - B12345678", "01. Facturas", "2026", "F-1_2026-12-18.pdf"))
-            self.assertEqual(datos_publicables(dict(fila, estado="Clasificado - revisar"), salida).estado, REVISION)
+            self.assertEqual(datos_publicables(dict(fila, estado="Clasificado - revisar", importe_total=""), salida).estado, REVISION)
             self.assertEqual(datos_publicables(dict(fila, emisor_nif="", estado="Pendiente"), salida).estado, NO_IDENTIFICADAS)
             self.assertEqual(datos_publicables(dict(fila, numero_documento="", fecha_documento="", estado="Pendiente"), salida).estado, REVISION)
             self.assertIsNone(datos_publicables(dict(fila, clasificacion="pendiente", tipo_documento="desconocido"), salida))

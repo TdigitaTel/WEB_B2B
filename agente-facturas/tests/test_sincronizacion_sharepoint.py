@@ -123,7 +123,7 @@ class TestSincronizacion(TestCase):
                 filas.append(f)
                 return item["id"], f
             id1, f1 = documento("F1", emma)
-            id2, f2 = documento("F2", sp.estados[PROCESADAS], estado="Clasificado - revisar", motivo="Fecha no corroborada")
+            id2, f2 = documento("F2", sp.estados[PROCESADAS], estado="Clasificado - revisar", fecha_documento="", motivo="Fecha no corroborada")
             id3, f3 = documento("F3", sp.estados[NO_IDENTIFICADAS], emisor_nif="", estado="Pendiente", motivo="Identificación por nombre; falta NIF impreso en alguna parte")
             id4, f4 = documento("F4", administracion, estado="Pendiente", fecha_documento="", motivo="Número o fecha sin evidencia")
             # Una variante distinta de F1 se conserva en 03 y no suma una segunda factura.
@@ -388,6 +388,6 @@ class TestCuentasDinamicas(TestCase):
             self.assertEqual({i["name"] for i in sp.hijos(sp.estados[REVISION])},set((*BUZONES,nueva)))
             for i in ids[:3]:
                 self.assertEqual(inventario(sp)[i][1][0],NO_IDENTIFICADAS)
-            self.assertEqual(inventario(sp)[ids[-1]][1][:2],(REVISION,nueva))
+            self.assertEqual(inventario(sp)[ids[-1]][1][0],PROCESADAS)
             self.assertEqual(sincronizar(db,sp,raiz,preparar=False)["movidos"],0)
             db.close()

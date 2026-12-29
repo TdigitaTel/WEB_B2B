@@ -80,7 +80,10 @@ def estado_visible(fila):
     if not (fila.get("repositorio_consolidado") or os.getenv("BU_BUZON") == "consolidado" or fila.get("estado_sharepoint") or fila.get("sharepoint_url")):
         estado, motivo = estado_documento_informe(fila)
         return estado_operativo(estado), motivo
-    estado, motivo, _ = estado_y_carpeta(fila)
+    estado, motivo, carpeta = estado_y_carpeta(fila)
+    from .destinos_sharepoint import PROCESADAS
+    if carpeta == PROCESADAS and estado_documento_informe(fila)[0] == "Revisar":
+        return INCIDENCIA, motivo
     return estado, motivo
 
 
@@ -418,6 +421,9 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
             tabla.append(cabecera)
         clase = str(fila.get("clasificacion") or "pendiente")
         estado, motivo_atencion = estado_visible(fila)
+        from .destinos_sharepoint import plan_proveedor, PROCESADAS
+        plan = plan_proveedor(fila) if estado == INCIDENCIA else None
+        etiqueta_fila = "Procesado · revisar" if plan and plan.estado == PROCESADAS else etiqueta_estado(estado)
         tipo = nombres.get(clase, "Sin identificar")
         from .partes_bu import ETIQUETA
         if clase=="otro" and fila.get("tipo_documento")=="factura_terceros":
@@ -603,7 +609,7 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
             f'<td class="numero">{rojo(pendientes_bu,"iva",h(importe_para_informe(fila.get("iva"), moneda)))}</td>'
             f'<td class="numero total">{rojo(pendientes_bu,"importe_total",h(importe_para_informe(fila.get("importe_total"), moneda)))}</td>'
             f'<td class="estado-documento"><span class="estado {estado_clase[estado]}" '
-            f'title="{h(contexto_estado)}">{h(etiqueta_estado(estado))}</span>{nota_estados}'
+            f'title="{h(contexto_estado)}">{h(etiqueta_fila)}</span>{nota_estados}'
             f'{f"<small>{h(motivo_atencion)}</small>" if requiere_atencion else ""}{aviso_revision}</td></tr>')
         # El detalle sigue desplegándose bajo su documento; los editores
         # aparecen fuera de la tabla mediante dialog.showModal().
