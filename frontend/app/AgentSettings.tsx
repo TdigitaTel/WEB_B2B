@@ -1,13 +1,13 @@
 "use client";
 
-import {useCallback, useEffect, useState} from "react";
+import {useCallback, useEffect, useRef, useState} from "react";
 
 type Estado = {ok:boolean; token:string; activa:boolean; intervalo_minutos:number; en_curso:boolean;
   fecha_desde:string|null; fecha_hasta:string|null; ultimo_codigo:number|null; ultima_ejecucion:string|null;
   servicio_configurado:boolean; mensaje?:string; error?:string|null};
 const base = "/api/v1/store/agent-settings";
 
-export default function AgentSettings() {
+export default function AgentSettings({active = true}:{active?:boolean}) {
   const [estado, setEstado] = useState<Estado|null>(null);
   const [activa, setActiva] = useState(false);
   const [intervalo, setIntervalo] = useState(1);
@@ -17,12 +17,21 @@ export default function AgentSettings() {
   const [frecuenciaAntigua, setFrecuenciaAntigua] = useState(false);
   const [mensaje, setMensaje] = useState("");
   const [registro, setRegistro] = useState<string|null>(null);
+  const [registroAbierto, setRegistroAbierto] = useState(false);
+  const [errorRegistro, setErrorRegistro] = useState("");
+  const [errorEstado, setErrorEstado] = useState("");
+  const [ultimaConsulta, setUltimaConsulta] = useState<Date|null>(null);
+  const [consultando, setConsultando] = useState(false);
   const [ocupado, setOcupado] = useState(false);
+  const registroRef = useRef<HTMLPreElement>(null);
+  const seguirRegistro = useRef(true);
   const cargar = useCallback(async () => {
     const respuesta = await fetch(`${base}/control-agente`, {credentials:"include", cache:"no-store"});
     const datos = await respuesta.json();
     if (!respuesta.ok || !datos.ok) throw new Error(datos.mensaje || datos.detail || "No se pudo consultar el agente.");
     setEstado(datos);
+    setErrorEstado("");
+    setUltimaConsulta(new Date());
     return datos as Estado;
   }, []);
   useEffect(() => {
@@ -36,9 +45,44 @@ export default function AgentSettings() {
     return () => {vigente = false;};
   }, [cargar]);
   useEffect(() => {
-    const timer = window.setInterval(() => {void cargar().catch(() => undefined);}, 10000);
+    if (!active) return;
+    let pendiente = false;
+    const timer = window.setInterval(() => {
+      if (document.hidden || pendiente) return;
+      pendiente = true;
+      void cargar().catch(e => setErrorEstado(e.message || "No se pudo consultar el estado."))
+        .finally(() => {pendiente = false;});
+    }, 5000);
     return () => window.clearInterval(timer);
-  }, [cargar]);
+  }, [active, cargar]);
+  useEffect(() => {
+    if (!active || !registroAbierto) return;
+    let vigente = true, pendiente = false;
+    async function actualizarRegistro() {
+      if (document.hidden || pendiente) return;
+      pendiente = true;
+      try {
+        const respuesta = await fetch(`${base}/registro-agente`, {credentials:"include", cache:"no-store"});
+        if (!respuesta.ok) throw new Error("No se pudo consultar el registro.");
+        const texto = await respuesta.text();
+        if (vigente) {setRegistro(texto); setErrorRegistro("");}
+      } catch (error) {
+        if (vigente) setErrorRegistro(error instanceof Error ? error.message : "No se pudo consultar el registro.");
+      } finally {pendiente = false;}
+    }
+    void actualizarRegistro();
+    const timer = window.setInterval(() => {void actualizarRegistro();}, 5000);
+    return () => {vigente = false; window.clearInterval(timer);};
+  }, [active, registroAbierto]);
+  useEffect(() => {
+    if (seguirRegistro.current && registroRef.current) registroRef.current.scrollTop = registroRef.current.scrollHeight;
+  }, [registro]);
+  async function consultarEstado() {
+    setConsultando(true);
+    try {await cargar();}
+    catch (error) {setErrorEstado(error instanceof Error ? error.message : "No se pudo consultar el estado.");}
+    finally {setConsultando(false);}
+  }
   const rangoValido = (!desde && !hasta) || (!!desde && !!hasta && desde <= hasta);
   const intervaloValido = Number.isInteger(intervalo) && intervalo >= 1 && intervalo <= (unidad === "horas" ? 168 : 7);
   async function enviar(accion:string, datos:Record<string,string>) {
@@ -66,8 +110,11 @@ export default function AgentSettings() {
         <label>Hasta <input type="date" value={hasta} onChange={e=>setHasta(e.target.value)} /></label>
         <button className="primary" disabled={!estado || !estado.servicio_configurado || estado.en_curso || ocupado || !rangoValido}
           onClick={()=>void enviar("ejecutar-agente", {desde, hasta})}>{estado?.en_curso ? "Procesamiento en curso" : "Ejecutar ahora"}</button>
-        <button className="secondary" disabled={ocupado} onClick={()=>void cargar().catch(e=>setMensaje(e.message))}>Consulta de estado de proceso</button>
+        <button className="secondary" disabled={ocupado || consultando} onClick={()=>void consultarEstado()}>{consultando ? "Consultando…" : "Consulta de estado de proceso"}</button>
       </div>
+      <p role="status" aria-live="polite">Estado del proceso: <strong>{!estado ? "Sin consultar" : estado.en_curso ? "En ejecución" : estado.ultimo_codigo === 0 ? "Finalizado correctamente" : estado.ultimo_codigo != null ? "Finalizado con incidencias" : "Sin ejecución en curso"}</strong></p>
+      {ultimaConsulta && <p className="small">Última consulta: {ultimaConsulta.toLocaleTimeString("es-ES")}</p>}
+      {errorEstado && <p className="error" role="alert">No se pudo actualizar el estado: {errorEstado}. El estado mostrado puede estar desactualizado.</p>}
       {!rangoValido && <p role="alert">Indica ambas fechas y comprueba que la fecha inicial no sea posterior a la final.</p>}
       <div style={{display:"flex", gap:"1rem", flexWrap:"wrap", alignItems:"end", marginBottom:"1rem"}}>
         <label><input type="checkbox" checked={activa} onChange={e=>setActiva(e.target.checked)} /> Ejecución periódica</label>
@@ -85,13 +132,13 @@ export default function AgentSettings() {
       {estado?.activa && (!estado.fecha_desde || !estado.fecha_hasta) && <p role="alert">La programación anterior necesita un rango de fechas; no se ejecutará hasta guardarlo.</p>}
       {activa && <p>La programación usa el rango guardado y puede comenzar inmediatamente cuando corresponda.</p>}
       {mensaje && <p role="status">{mensaje}</p>}
-      <details onToggle={event=>{if (event.currentTarget.open) void fetch(`${base}/registro-agente`, {credentials:"include", cache:"no-store"})
-        .then(async r=>{if (!r.ok) throw new Error("No se pudo consultar el registro."); setRegistro(await r.text());})
-        .catch(e=>setRegistro(e.message));}}>
+      <details onToggle={event=>setRegistroAbierto(event.currentTarget.open)}>
         <summary>Ver registro de ejecución</summary>
-        <pre style={{whiteSpace:"pre-wrap", maxHeight:"20rem", overflow:"auto"}}>{registro || "Cargando…"}</pre>
+        <p className="small">El registro se actualiza automáticamente mientras esté abierto.</p>
+        {errorRegistro && <p className="error" role="alert">{errorRegistro}</p>}
+        <pre ref={registroRef} onScroll={event=>{const caja=event.currentTarget; seguirRegistro.current=caja.scrollHeight-caja.scrollTop-caja.clientHeight<60;}}
+          style={{whiteSpace:"pre-wrap", maxHeight:"20rem", overflow:"auto"}}>{registro ?? "Cargando…"}</pre>
       </details>
-      {estado?.ultimo_codigo != null && <p>Última ejecución: {estado.ultimo_codigo === 0 ? "finalizada" : "finalizada con error; consulta el historial"}.</p>}
     </section>
   );
 }

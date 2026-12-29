@@ -46,7 +46,8 @@
     "test:purchase-labels": "node scripts/test-purchase-labels.cjs",
     "test:label-article-rules": "node scripts/test-label-article-rules.cjs",
     "test:location-labels": "node scripts/test-location-labels.cjs",
-    "test:interchange-labels": "node scripts/test-interchange-labels.cjs"
+    "test:interchange-labels": "node scripts/test-interchange-labels.cjs",
+    "test:agent-status": "node scripts/test-agent-status.cjs"
   },
   "dependencies": {
     "jsqr": "^1.4.0",
