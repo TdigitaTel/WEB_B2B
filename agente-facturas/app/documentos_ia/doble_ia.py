@@ -32,13 +32,10 @@ def evaluar(datos,detalle,texto):
     return f,tabla
 
 def motivo(f,t):
-    if f.get('clasificacion')=='otro' and f.get('estado')=='Clasificado':return ''
-    if f.get('clasificacion') in (None,'','pendiente') or not f.get('emisor_nif') or not f.get('emisor_nombre'):
-        return 'Identificación incompleta'
-    if not t.get('lineas'):return 'Sin líneas'
-    if not t.get('tabla_completa') or any(l.get('estado_linea')!='Corroborada' for l in t['lineas']):
-        return 'Detalle pendiente'
-    if f.get('estado')!='Clasificado':return 'Cabecera o importes pendientes'
+    if f.get('clasificacion') in (None,'','pendiente'):
+        return 'Documento sin identificar'
+    if f.get('clasificacion') != 'otro' and not f.get('emisor_nif') and not f.get('emisor_nombre'):
+        return 'Proveedor sin identificar'
     return ''
 
 def mejora(antes,despues):
@@ -90,19 +87,7 @@ class Ronda:
                 self.intentos.append(info)
                 traza.evento('extraccion_ia','Consulta de documento',objeto=h[:12],**info)
                 print('IA',h[:12],info,flush=True)
-        if reproceso and self.segundo and self.segundo!=modelo:
-            try:
-                a,b,uso=pedir(self.segundo,'Reproceso solicitado o pendiente')
-            finally:
-                if self.intentos:
-                    info=self.intentos[0]
-                    self.costes.append(info['usd'])
-                    for k in self.extra:self.extra[k]+=info[k]
-            registro_bu=getattr(self,'documentos',{}).get(h,{})
-            registro_bu['elegido']=self.segundo
-            print('Modelo elegido',h[:12],self.segundo,flush=True)
-            return a,b,uso,self.segundo,self.intentos
-        a,b,uso=pedir(modelo,'Inicial')
+        a,b,uso=pedir(modelo,'Reproceso' if reproceso else 'Inicial')
         elegido=modelo
         if self.segundo and self.segundo!=modelo and not self.desactivado and disponibles>0:
             try:
