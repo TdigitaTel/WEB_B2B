@@ -304,10 +304,13 @@ class RevisionHTTP(BaseHTTPRequestHandler):
             if not archivo.is_file():
                 self.responder(200, "Todavía no hay registros de ejecución.".encode("utf-8"), "text/plain; charset=utf-8")
                 return
-            with archivo.open("rb") as registro:
-                registro.seek(0, 2)
-                registro.seek(max(0, registro.tell() - 100000))
-                contenido = registro.read().decode("utf-8", errors="replace").encode("utf-8")
+            try:
+                with archivo.open("rb") as registro:
+                    registro.seek(0, 2)
+                    registro.seek(max(0, registro.tell() - 100000))
+                    contenido = registro.read().decode("utf-8", errors="replace").encode("utf-8")
+            except FileNotFoundError:
+                contenido = "Iniciando una nueva ejecución…".encode("utf-8")
             self.responder(200, contenido, "text/plain; charset=utf-8")
             return
         if ruta.path == "/control-agente":

@@ -60,10 +60,11 @@ def coste_estimado(modelo: str, uso: dict) -> str:
 class ErrorAPI(RuntimeError):
     """Fallo de API sin incluir secretos ni texto del documento."""
 
-    def __init__(self, mensaje: str, uso: dict | None = None, detener: bool = False):
+    def __init__(self, mensaje: str, uso: dict | None = None, detener: bool = False, estado: int | None = None):
         super().__init__(mensaje)
         self.uso = uso or uso_api({})
         self.detener = detener
+        self.estado = estado
 
 
 def entradas_con_memoria(instrucciones, contenido, contexto=None):
@@ -160,7 +161,7 @@ def solicitar_json_openai(payload: dict, clave: str) -> tuple[dict, dict]:
             resultado = json.load(respuesta)
     except urllib.error.HTTPError as error:
         raise ErrorAPI(f"OpenAI HTTP {error.code}; revisar clave, saldo, modelo o límites",
-                       detener=error.code in (400, 401, 403, 404, 429)) from None
+                       detener=error.code in (400, 401, 403, 404, 429), estado=error.code) from None
     except (OSError, ValueError):
         raise ErrorAPI("OpenAI: error de red, tiempo de espera o respuesta inválida") from None
     uso = uso_api(resultado)

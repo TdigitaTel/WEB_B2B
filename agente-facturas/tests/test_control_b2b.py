@@ -69,3 +69,16 @@ def test_ejecucion_manual_sin_fechas_usa_opcion_predeterminada():
         assert control_b2b.ejecutar() is True
         assert "--fecha" not in iniciar.call_args.args[0]
         assert "--hasta" not in iniciar.call_args.args[0]
+
+
+def test_cada_ejecucion_empieza_registro_nuevo_y_conserva_el_anterior(tmp_path):
+    actual = tmp_path / 'ejecucion-agente.log'
+    actual.write_text('Registro anterior', encoding='utf-8')
+    assert control_b2b.preparar_registro(tmp_path) == actual
+    assert not actual.exists()
+    historicos = list((tmp_path / 'historial_registros').glob('*.log'))
+    assert len(historicos) == 1
+    assert historicos[0].read_text(encoding='utf-8') == 'Registro anterior'
+    actual.write_text('Registro nuevo', encoding='utf-8')
+    control_b2b.preparar_registro(tmp_path)
+    assert sorted(p.read_text(encoding='utf-8') for p in (tmp_path / 'historial_registros').glob('*.log')) == ['Registro anterior', 'Registro nuevo']

@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+from uuid import uuid4
 
 import psycopg
 
@@ -74,6 +75,16 @@ def programar(activa, intervalo, desde=None, hasta=None):
     return estado()
 
 
+def preparar_registro(salida):
+    """Archiva la ejecución anterior antes de iniciar un registro nuevo."""
+    registro = salida / "ejecucion-agente.log"
+    if registro.is_file():
+        historial = salida / "historial_registros"
+        historial.mkdir(parents=True, exist_ok=True)
+        registro.replace(historial / f"ejecucion-{uuid4().hex}.log")
+    return registro
+
+
 def ejecutar(fecha=None, hasta=None, automatico=False):
     global _proceso, _error
     if os.getenv("SHAREPOINT_PUBLICAR", "").lower() != "true":
@@ -105,7 +116,8 @@ def ejecutar(fecha=None, hasta=None, automatico=False):
         if fecha:
             args += ["--fecha", fecha, "--hasta", hasta]
         try:
-            with (salida / "ejecucion-agente.log").open("ab") as log:
+            registro = preparar_registro(salida)
+            with registro.open("wb") as log:
                 _proceso = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, close_fds=True)
             proceso = _proceso
             def notificar_fin():
