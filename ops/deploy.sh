@@ -60,13 +60,10 @@ rollback() {
   echo "El despliegue $target no superó la comprobación de salud." >&2
   if [[ -n "$previous" ]]; then
     echo "Restaurando versión $previous..." >&2
-    if [[ "$target" == "dev" ]]; then
-      # La versión anterior puede no tener imagen del servicio nuevo.
-      "${compose[@]}" stop agente-facturas || true
-      IMAGE_TAG="$previous" "${compose[@]}" up -d --no-build --remove-orphans db api web replenishment-worker exit-order-worker order-email-worker customer-sync
-    else
-      IMAGE_TAG="$previous" "${compose[@]}" up -d --no-build --remove-orphans
-    fi
+    # La versión anterior puede no tener imagen del agente, especialmente
+    # durante el primer despliegue de producción.
+    "${compose[@]}" stop agente-facturas || true
+    IMAGE_TAG="$previous" "${compose[@]}" up -d --no-build --remove-orphans db api web replenishment-worker exit-order-worker order-email-worker customer-sync
   fi
 }
 trap rollback ERR
@@ -76,7 +73,7 @@ trap rollback ERR
 
 for _ in $(seq 1 36); do
   agent_ready=true
-  if [[ "$target" == "dev" ]]; then
+  if [[ "$target" == "dev" || "$target" == "prod" ]]; then
     agent_id="$("${compose[@]}" ps -q agente-facturas)"
     [[ -n "$agent_id" ]] && [[ "$(docker inspect --format '{{.State.Health.Status}}' "$agent_id")" == "healthy" ]] || agent_ready=false
   fi
