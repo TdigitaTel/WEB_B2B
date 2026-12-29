@@ -14,6 +14,7 @@ from threading import RLock, Thread
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, unquote, quote
 import html
+import hashlib
 import json
 import os
 import re
@@ -46,6 +47,18 @@ SYNC_ULTIMO_INFORME = {"pendientes": 0, "resultado": {}}
 
 
 
+def proxy_autorizado(headers):
+    """El modo web solo acepta peticiones autenticadas desde la API B2B."""
+    if os.getenv("BU_AGENT_WEB_MODE", "").lower() != "true":
+        return True
+    secreto = os.getenv("JWT_SECRET", "")
+    if not secreto or secreto == "desarrollo_local_cambiar":
+        return False
+    esperado = hashlib.sha256(("bu-agente-facturas-v1:" + secreto).encode()).hexdigest()
+    recibido = headers.get("X-BU-Agent-Token", "")
+    return isinstance(recibido, str) and secrets.compare_digest(recibido, esperado)
+
+
 def host_local_valido(host):
     """Solo acepta las dos direcciones del editor publicado en el Mac."""
     return isinstance(host, str) and host.lower() in HOSTS_LOCALES
@@ -68,7 +81,7 @@ def h(valor):
     return html.escape(str(valor if valor is not None else ""), quote=True)
 
 
-def regenerar(db, salida):
+def regenerar(db, salida, actualizar_datos=True):
     """Actualiza las exportaciones usando la última ronda y la auditoría."""
     salida.mkdir(parents=True, exist_ok=True)
     originales, resumen = cargar_ronda(db)
@@ -76,7 +89,8 @@ def regenerar(db, salida):
     # Las modificaciones humanas alimentan el perfil sin descargar el PDF.
     from .memoria_proveedores import preparar_memoria, aprender_ronda
     preparar_memoria(db)
-    aprender_ronda(db, filas)
+    if actualizar_datos:
+        aprender_ronda(db, filas)
     from .procedencia import documentos_unicos
     from .estado_informe import estado_documento_informe
     unicos = [f for f in documentos_unicos(filas) if f.get("estado") != "Duplicado contenido"]
@@ -93,7 +107,7 @@ def regenerar(db, salida):
     escribir_csv_materiales(salida, filas)
     exportar_excel(salida, filas)
     generar_informe_html(salida, filas, resumen)
-    if os.getenv("BU_BUZON"):
+    if actualizar_datos and os.getenv("BU_BUZON"):
         from app.importar_documentos_ia import importar
         importar(salida / "registro_documentos.csv", os.environ["BU_BUZON"], salida / "detalle_materiales.csv")
     (salida / "consumo_api.json").write_text(json.dumps(resumen, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -275,10 +289,23 @@ class RevisionHTTP(BaseHTTPRequestHandler):
             self.responder(codigo, f'<meta charset="utf-8"><h2>{h(mensaje)}</h2><p><a href="/">Volver al informe</a></p>'.encode())
 
     def do_GET(self):
+        if not proxy_autorizado(self.headers):
+            self.error("Acceso no autorizado.", 403)
+            return
         if not host_local_valido(self.headers.get("Host")):
             self.error("Usa la dirección local indicada.", 403)
             return
         ruta = urlsplit(self.path)
+        if ruta.path == "/salud":
+            self.responder_json(200, {"ok": True})
+            return
+        if ruta.path == "/control-agente":
+            try:
+                from .control_b2b import estado
+                self.responder_json(200, {"ok": True, **estado(), "token": TOKEN})
+            except Exception:
+                self.responder_json(503, {"ok": False, "mensaje": "No se pudo consultar la configuración."})
+            return
         if ruta.path == "/version-informe":
             self.responder_json(200, {"version": VERSION})
             return
@@ -390,7 +417,10 @@ class RevisionHTTP(BaseHTTPRequestHandler):
         self.responder(200, contenido, tipo)
 
     def do_POST(self):
-        if self.path not in ("/exclusiones", "/guardar", "/sincronizar", "/correo-bu"):
+        if not proxy_autorizado(self.headers):
+            self.error("Acceso no autorizado.", 403)
+            return
+        if self.path not in ("/exclusiones", "/guardar", "/sincronizar", "/correo-bu", "/programacion-agente", "/ejecutar-agente"):
             self.error("Ruta no disponible.", 404)
             return
         if not origen_local_valido(self.headers.get("Host"), self.headers.get("Origin")):
@@ -404,6 +434,22 @@ class RevisionHTTP(BaseHTTPRequestHandler):
             datos = parse_qs(self.rfile.read(longitud).decode(), keep_blank_values=True, max_num_fields=100)
             if not secrets.compare_digest(datos.get("token", [""])[0], TOKEN):
                 self.error("El informe quedó desactualizado. Recarga localhost:8765 e inténtalo otra vez.", 400)
+                return
+            if self.path in ("/programacion-agente", "/ejecutar-agente"):
+                from .control_b2b import ejecutar, programar
+                try:
+                    if self.path == "/programacion-agente":
+                        activa = datos.get("activa", [""])[0]
+                        if activa not in ("true", "false"):
+                            raise ValueError("La programación indicada no es válida.")
+                        resultado = programar(activa == "true", int(datos.get("intervalo", ["0"])[0]))
+                        self.responder_json(200, {"ok": True, **resultado})
+                    else:
+                        fecha = datos.get("fecha", [""])[0] or None
+                        ejecutar(fecha)
+                        self.responder_json(200, {"ok": True, "mensaje": "Procesamiento iniciado."})
+                except ValueError as error:
+                    self.responder_json(400, {"ok": False, "mensaje": str(error)})
                 return
             if self.path == "/exclusiones":
                 from .reglas_correo import atender
@@ -514,12 +560,16 @@ def main():
         # Al arrancar, reaplica también las modificaciones ya guardadas antes
         # de un error de exportación. No relee PDF, correo ni llama a IA.
         if db.execute("SELECT repositorio FROM ultima_ronda WHERE repositorio=?", (db.repositorio,)).fetchone():
-            regenerar(db, SALIDA)
+            regenerar(db, SALIDA, actualizar_datos=False)
         else:
             # La recepción sola también puede consultar el historial.
             generar_informe_html(SALIDA, [], {})
     finally:
         db.close()
+    if os.getenv("BU_AGENT_WEB_MODE", "").lower() == "true":
+        from .control_b2b import preparar, iniciar_programador
+        preparar()
+        iniciar_programador()
     print(f"Informe editable en http://{HOST} o http://localhost:{PUERTO}", flush=True)
     Thread(target=actualizar_tras_proceso,daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PUERTO), RevisionHTTP).serve_forever()
