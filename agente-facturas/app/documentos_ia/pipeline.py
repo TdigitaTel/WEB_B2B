@@ -79,6 +79,11 @@ def procesar(entrada: Path, salida: Path, modelo: str, clave: str,
             excluidos={h:f for h,f in previas.items() if h not in reintentar_huellas}
             if solicitudes:
                 pdfs.sort(key=lambda pdf:sha256(pdf) not in solicitudes)
+        if reprocesar_pendientes and anteriores:
+            from .reintentos import tiene_recomendaciones
+            for anterior, vista in zip(anteriores, anteriores_revisados, strict=True):
+                if anterior.get("estado") != "Duplicado contenido" and tiene_recomendaciones(vista):
+                    excluidos[anterior["sha256"]] = anterior
         # 1. Cabeceras: identidad, fecha, número, importes y ubicación PDF.
         if progreso is not None:
             progreso("cabeceras", {"apariciones_totales": len(pdfs)}, True)

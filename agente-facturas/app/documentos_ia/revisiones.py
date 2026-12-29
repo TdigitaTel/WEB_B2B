@@ -363,8 +363,10 @@ def aplicar_revisiones(db, filas, hasta_id=None):
     solicitudes=marcas(db)
     for documento in resultado:
         documento["reprocesar"]=documento.get("sha256") in solicitudes
-    from .memoria_proveedores import nombres_confirmados_memoria, completar_nombre_memoria
+    from .memoria_proveedores import (nombres_confirmados_memoria, completar_nombre_memoria,
+                                     nifs_confirmados_memoria, nifs_aplicables_memoria)
     nombres_memoria = None
+    nifs_memoria = None
     for fila in resultado:
         if fila.get("estado") == "Duplicado contenido":
             continue
@@ -391,6 +393,17 @@ def aplicar_revisiones(db, filas, hasta_id=None):
             fila["origen_nif_destinatario"] = "Revisión manual"
         fechas = [v[1] for v in cab.values()]
         fila["campos_revisados_manualmente"] = " | ".join(cab)
+        if hasta_id is None and (fila.get("observacion_visual") or "nif" in str(fila.get("motivo") or "").lower()):
+            if nifs_memoria is None:
+                nifs_memoria = nifs_confirmados_memoria(db)
+            cambios_memoria = nifs_aplicables_memoria(fila, nifs_memoria)
+            if cambios_memoria:
+                aplicar_cabecera(fila, cambios_memoria)
+                fila["campos_confirmados_memoria"] = " | ".join(cambios_memoria)
+                if "emisor_nif" in cambios_memoria:
+                    fila["origen_nif_emisor"] = "Memoria: confirmado en dos documentos"
+                if "destinatario_nif" in cambios_memoria:
+                    fila["origen_nif_destinatario"] = "Memoria: confirmado en dos documentos"
         for linea in fila.get("lineas_materiales", []):
             # Conserva la identidad original aunque se corrija el código o
             # la descripción del material: la próxima edición usa el mismo ID.

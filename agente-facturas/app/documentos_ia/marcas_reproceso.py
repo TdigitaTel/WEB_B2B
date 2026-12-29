@@ -31,10 +31,13 @@ def plan(db):
     previas=cargar_ronda(db)[0]
     originales={f['sha256']:f for f in previas if f.get('estado')!='Duplicado contenido'}
     nuevas=set(solicitudes)
-    from .reintentos import seleccionar_reintentos
+    from .reintentos import seleccionar_reintentos, tiene_recomendaciones
     vistas=aplicar_revisiones(db,previas)
     pendientes=seleccionar_reintentos(vistas)
     for f in vistas:
+        if tiene_recomendaciones(f):
+            nuevas.discard(f.get('sha256'))
+            continue
         if f.get('estado') in ('Duplicado contenido','Duplicado equivalente') or f.get('clasificacion')=='otro' or f.get('clasificacion_manual')=='otro':
             continue
         destino=estado_y_carpeta(f)[2]

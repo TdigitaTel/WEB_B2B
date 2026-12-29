@@ -85,7 +85,7 @@ def procesar_cabeceras(pdfs: list[Path], entrada: Path, salida: Path,
                 fila.update(ruta_destino="", estado="Pendiente", motivo="Error de archivo local; original intacto")
             vistos[huella] = dict(fila)
             cache_hits += 1
-            print(f"{archivo.name}: Otros documentos por revisión manual; sin nueva extracción.")
+            print(f"{archivo.name}: resultado anterior pendiente de revisión; sin nueva extracción.")
         else:
             texto = None
             clave_cache = (huella, modelo, VERSION_PROMPT + ("-ocr" if ocr_total else ""))
