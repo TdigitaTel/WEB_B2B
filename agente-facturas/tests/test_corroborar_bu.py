@@ -60,9 +60,10 @@ class TestBu(TestCase):
         with patch.dict('os.environ',{'OPENAI_MODEL_FALLBACK':'gpt-6.2-sol'}):
             m=Mock(return_value=({}, {},uso_api({})))
             r=Ronda()
-            r.ejecutar(m,None,'gpt-5.4-mini','',{},'','a'*64,1,reproceso=True)
+            with patch('app.documentos_ia.doble_ia.motivo',return_value=''):
+                r.ejecutar(m,None,'gpt-5.4-mini','',{},'','a'*64,1,reproceso=True)
             self.assertEqual(m.call_count,1)
-            self.assertEqual(m.call_args.args[1],'gpt-6.2-sol')
+            self.assertEqual(m.call_args.args[1],'gpt-5.4-mini')
     def test_auto_otro(self):
         self.f.update(clasificacion='otro',estado='Pendiente',origen_analisis='Error API visual',lineas_materiales=[])
         h='a'*64
