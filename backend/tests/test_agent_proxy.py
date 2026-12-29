@@ -33,3 +33,15 @@ def test_adapta_solo_rutas_internas_y_conserva_etiquetas_html():
     assert b"fetch('" + BASE.encode() + b"/guardar')" in convertido
     assert b'href="https://ejemplo.test/"' in convertido
     assert len(credencial_interna("secreto")) == 64
+
+
+def test_configuracion_de_agente_solo_para_it():
+    from app.agent_proxy import es_responsable_it
+    rpa = SimpleNamespace(role="OPERADOR_TIENDA", id=1, active=True, access_code="RPA")
+    administradora = SimpleNamespace(role="OPERADOR_TIENDA", id=2, active=True, access_code="admini")
+    acceso_rpa = SimpleNamespace(exit_code="RPA", permissions={"settings": True})
+    acceso_admini = SimpleNamespace(exit_code="admini", permissions={"settings": True, "agents": True})
+    assert es_responsable_it(rpa, DB(acceso_rpa))
+    assert not es_responsable_it(administradora, DB(acceso_admini))
+    acceso_rpa.permissions = {"agents": True}
+    assert not es_responsable_it(rpa, DB(acceso_rpa))

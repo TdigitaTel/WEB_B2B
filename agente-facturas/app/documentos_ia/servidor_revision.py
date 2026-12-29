@@ -453,11 +453,21 @@ class RevisionHTTP(BaseHTTPRequestHandler):
                         activa = datos.get("activa", [""])[0]
                         if activa not in ("true", "false"):
                             raise ValueError("La programación indicada no es válida.")
-                        resultado = programar(activa == "true", int(datos.get("intervalo", ["0"])[0]))
+                        unidad = datos.get("unidad", ["minutos"])[0]
+                        cantidad = int(datos.get("intervalo", ["0"])[0])
+                        factores = {"horas": 60, "dias": 1440, "minutos": 1}
+                        if unidad not in factores or cantidad < 1:
+                            raise ValueError("Selecciona una frecuencia válida.")
+                        desde = datos.get("desde", [""])[0] or None
+                        hasta = datos.get("hasta", [""])[0] or None
+                        resultado = programar(activa == "true", cantidad * factores[unidad], desde, hasta)
                         self.responder_json(200, {"ok": True, **resultado})
                     else:
-                        fecha = datos.get("fecha", [""])[0] or None
-                        ejecutar(fecha)
+                        desde = datos.get("desde", datos.get("fecha", [""]))[0] or None
+                        hasta = datos.get("hasta", [""])[0] or None
+                        if "desde" not in datos and desde and not hasta:
+                            hasta = desde  # Compatibilidad con la pantalla anterior.
+                        ejecutar(desde, hasta)
                         self.responder_json(200, {"ok": True, "mensaje": "Procesamiento iniciado."})
                 except ValueError as error:
                     self.responder_json(400, {"ok": False, "mensaje": str(error)})
