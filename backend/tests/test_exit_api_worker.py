@@ -135,7 +135,7 @@ def test_api_response_is_saved_and_credentials_removed(monkeypatch):
         assert 'EX_CreadoPideFacil' not in call.request_body
         assert 'WEB-API-LOG' in call.request_body['Observaciones']
         assert call.request_body['Lineas'][0]['CodigoArticulo']=='00042'
-        assert call.request_body['Lineas'][0]['EX_ArticuloKARDEX']=='NO'
+        assert call.request_body['Lineas'][0]['EX_ArticuloKARDEX']==0
         assert call.response_status==201 and call.state=='RESPUESTA'
         assert '892' in call.response_body
         assert 'secret-test-42' not in call.response_body and 'very-private-token' not in call.response_body

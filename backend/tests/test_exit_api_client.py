@@ -12,7 +12,7 @@ def payload():
 def test_payload_preserves_series_decimals_and_local_delegation():
     result=payload()
     assert result['CodigoCliente']=='001' and result['SeriePedido']=='AL'
-    assert result['Lineas']==[{'CodigoArticulo':'00042','Unidades':2.5,'EX_ArticuloKARDEX':'NO'}]
+    assert result['Lineas']==[{'CodigoArticulo':'00042','Unidades':2.5,'EX_ArticuloKARDEX':0}]
     assert result['FechaEntrega']=='2026-12-10T00:00:00'
     assert 'Delegación solicitada: 00' in result['Observaciones']
     assert result['IdDelegacion']=='00'
@@ -34,7 +34,7 @@ def test_token_then_order_and_identity():
             assert b'"clientId":12' in request.content and b'"apiKey":"key"' in request.content
             return httpx.Response(200,json={'access_token':'token-test'})
         assert request.url.path=='/api/PedV' and request.headers['authorization']=='Bearer token-test'
-        assert b'"EX_ArticuloKARDEX":"NO"' in request.content
+        assert b'"EX_ArticuloKARDEX":0' in request.content
         return httpx.Response(201,json={'documento':{'EjercicioPedido':2026,'SeriePedido':'AL','NumeroPedido':123,'Lineas':[{'CodigoArticulo':'00042','Unidades':2.5}]},'observaciones':'Pedido de venta creado correctamente.'})
     identity=send(respond)
     assert (identity.year,identity.series,identity.number,identity.needs_review)==(2026,'AL',123,False)
@@ -76,6 +76,6 @@ def test_timeout_after_send_is_uncertain():
     assert calls==['/api/Token','/api/PedV']
 
 
-def test_every_order_line_is_sent_with_kardex_no():
+def test_every_order_line_is_sent_with_numeric_kardex_zero():
     data=order_payload('001',[{'sku':'00042','quantity':1},{'sku':'00043','quantity':2}],delegation='00',series='AL')
-    assert [line['EX_ArticuloKARDEX'] for line in data['Lineas']]==['NO','NO']
+    assert [line['EX_ArticuloKARDEX'] for line in data['Lineas']]==[0,0]
