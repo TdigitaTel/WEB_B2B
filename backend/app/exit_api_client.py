@@ -42,7 +42,7 @@ def order_payload(customer, items, notes='', delivery_date=None, *, delegation, 
             raise ValueError('La cantidad no se puede enviar a EXIT sin perder precisión')
         lines.append({'CodigoArticulo':code,'Unidades':units})
     if not lines: raise ValueError('El pedido debe contener materiales')
-    payload={'CodigoCliente':customer.strip(),'SeriePedido':series,'EX_CreadoPideFacil':'Pedido B2B',
+    payload={'CodigoCliente':customer.strip(),'SeriePedido':series,
              'Observaciones':notes,'Lineas':lines}
     if delivery_date: payload['FechaEntrega']=delivery_date.isoformat()+'T00:00:00'
     return payload

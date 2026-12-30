@@ -131,7 +131,8 @@ def test_api_response_is_saved_and_credentials_removed(monkeypatch):
         assert call.method=='POST' and call.order_number==order.order_number
         assert call.request_body['CodigoCliente']=='CLI00001'
         assert call.request_body['SeriePedido']=='AL' and 'Delegación solicitada: ALM' in call.request_body['Observaciones']
-        assert call.request_body['EX_CreadoPideFacil']=='Pedido B2B'
+        assert 'EX_CreadoPideFacil' not in call.request_body
+        assert 'WEB-API-LOG' in call.request_body['Observaciones']
         assert call.request_body['Lineas'][0]['CodigoArticulo']=='00042'
         assert call.response_status==201 and call.state=='RESPUESTA'
         assert '892' in call.response_body
