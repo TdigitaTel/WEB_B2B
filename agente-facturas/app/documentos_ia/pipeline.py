@@ -18,12 +18,11 @@ from .configuracion import CARPETAS, MODELO_PREDETERMINADO
 from .exportar_csv import escribir_csv, escribir_csv_materiales
 from .exportar_excel import exportar_excel
 from .extraccion_ia import coste_estimado
-from .informes import fecha_proceso, generar_informe_html
+from .informes import fecha_proceso, generar_informe_html, estado_visible
 from .materiales import procesar_materiales
 from .revisiones import preparar_revisiones, aplicar_revisiones, guardar_ronda, cargar_ronda, otros_manuales
 from .memoria_proveedores import preparar_memoria, aprender_ronda
 from .procedencia import origen_archivo, asignar_procedencias
-from .estado_informe import estado_documento_informe
 from .reintentos import seleccionar_reintentos
 
 
@@ -148,7 +147,7 @@ def procesar(entrada: Path, salida: Path, modelo: str, clave: str,
         "reprocesar_pendientes": reprocesar_pendientes, "pdf_seleccionados_reintento": len(reintentar_huellas),
         "estados": dict(Counter(f["estado"] for f in filas)),
         "clasificaciones": dict(Counter(f["clasificacion"] for f in filas)),
-        "estados_informe": dict(Counter(estado_documento_informe(f)[0] for f in unicos)),
+        "estados_informe": dict(Counter(estado_visible(f)[0] for f in unicos)),
         "clasificaciones_unicas": dict(Counter(f["clasificacion"] for f in unicos)),
         "modelo": modelo, **acumulado,
         "coste_estimado_usd": cabecera["ronda_ia"].coste_total(modelo,acumulado),

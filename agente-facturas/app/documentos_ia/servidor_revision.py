@@ -43,6 +43,7 @@ SYNC_EN_CURSO = False
 SYNC_POSEE_REPOSITORIO = False
 SYNC_ERROR = ""
 SYNC_GENERACION = 0
+SYNC_REPETIR = False
 SYNC_ULTIMO_INFORME = {"pendientes": 0, "resultado": {}}
 
 
@@ -92,9 +93,9 @@ def regenerar(db, salida, actualizar_datos=True):
     if actualizar_datos:
         aprender_ronda(db, filas)
     from .procedencia import documentos_unicos
-    from .estado_informe import estado_documento_informe
+    from .informes import estado_visible
     unicos = [f for f in documentos_unicos(filas) if f.get("estado") != "Duplicado contenido"]
-    resumen["estados_informe"] = dict(Counter(estado_documento_informe(f)[0] for f in unicos))
+    resumen["estados_informe"] = dict(Counter(estado_visible(f)[0] for f in unicos))
     resumen["clasificaciones_unicas"] = dict(Counter(f["clasificacion"] for f in unicos))
     resumen["estados"] = dict(Counter(f.get("estado") for f in filas))
     resumen["estados_detalle"] = dict(Counter(f.get("estado_detalle") or "No aplica" for f in filas))
@@ -174,7 +175,7 @@ def trabajador_sincronizacion():
     se permite otro proceso de publicación. La escritura de revisiones no
     toca la ronda automática; la marca confirmada evita perder esos cambios.
     """
-    global SYNC_EN_CURSO, SYNC_POSEE_REPOSITORIO, SYNC_ERROR, SYNC_GENERACION
+    global SYNC_EN_CURSO, SYNC_POSEE_REPOSITORIO, SYNC_ERROR, SYNC_GENERACION, SYNC_REPETIR
     from .sincronizacion_sharepoint import bloqueo_repositorio
     db = contexto = None
     tomado = False
@@ -210,13 +211,17 @@ def trabajador_sincronizacion():
                     SYNC_POSEE_REPOSITORIO = False
                     SYNC_EN_CURSO = False
                     SYNC_GENERACION += 1
+                    if SYNC_REPETIR:
+                        SYNC_REPETIR = False
+                        solicitar_sincronizacion()
 
 
 def solicitar_sincronizacion():
     """Evita trabajos duplicados. Devuelve inmediatamente aunque Graph sea lento."""
-    global SYNC_EN_CURSO, SYNC_ERROR
+    global SYNC_EN_CURSO, SYNC_ERROR, SYNC_REPETIR
     with BLOQUEO_EDICION:
         if SYNC_EN_CURSO:
+            SYNC_REPETIR = True
             return False
         SYNC_EN_CURSO = True
         SYNC_ERROR = ""
@@ -540,8 +545,6 @@ class RevisionHTTP(BaseHTTPRequestHandler):
                         else:
                             registrar_cambios(db, fila, linea, cambios)
                         guardado = True
-                        # No se conecta a Graph. La revisión ya persistida
-                        # queda pendiente hasta una conciliación de lote.
                         regenerar(db, SALIDA)
                 finally:
                     db.close()
@@ -564,6 +567,12 @@ class RevisionHTTP(BaseHTTPRequestHandler):
                        "No se pudo completar la modificación. Comprueba PostgreSQL y recarga el informe.")
             self.error(mensaje, 500, guardado=guardado)
             return
+        if sincronizacion_habilitada():
+            try:
+                solicitar_sincronizacion()
+            except Exception as error:
+                traza.error(error)
+                print("No se pudo iniciar la sincronización automática; el cambio sigue guardado.", flush=True)
         destino = "/?guardado=1#" + ("detalle-" if linea else "documento-") + quote(huella)
         if self.solicita_json():
             self.responder_json(200, {"ok": True, "url": destino, "sincronizacion_pendiente": sincronizacion_habilitada()})
@@ -584,7 +593,7 @@ def main():
         # Al arrancar, reaplica también las modificaciones ya guardadas antes
         # de un error de exportación. No relee PDF, correo ni llama a IA.
         if db.execute("SELECT repositorio FROM ultima_ronda WHERE repositorio=?", (db.repositorio,)).fetchone():
-            regenerar(db, SALIDA, actualizar_datos=False)
+            regenerar(db, SALIDA)
         else:
             # La recepción sola también puede consultar el historial.
             generar_informe_html(SALIDA, [], {})
@@ -594,6 +603,8 @@ def main():
         from .control_b2b import preparar, iniciar_programador
         preparar()
         iniciar_programador()
+    if sincronizacion_habilitada() and SYNC_ULTIMO_INFORME["pendientes"]:
+        solicitar_sincronizacion()
     print(f"Informe editable en http://{HOST} o http://localhost:{PUERTO}", flush=True)
     Thread(target=actualizar_tras_proceso,daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PUERTO), RevisionHTTP).serve_forever()

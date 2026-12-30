@@ -140,6 +140,7 @@ function inicializarEditor(editor) {
             }
             registrado = true;
             const destino = new URL(resultado.url, window.location.origin);
+            if (new URLSearchParams(window.location.search).get('vista') === 'corroborar') destino.searchParams.set('vista', 'corroborar');
             destino.searchParams.set('v', Date.now().toString());
             window.location.assign(destino.href);
         } catch (fallo) {

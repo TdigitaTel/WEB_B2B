@@ -103,6 +103,9 @@ def nombre_seguro(valor):
 
 def identidad_fila(fila):
     """Exige identidad fiscal del proveedor y del comprador BU, tipo, número y fecha."""
+    provisionales = {c.strip() for c in str(fila.get("campos_provisionales") or "").split("|")}
+    if provisionales & {"emisor_nif", "destinatario_nif", "numero_documento", "fecha_documento", "clasificacion_manual"}:
+        return None
     nif = nif_proveedor(fila)
     if not nif or fila.get("tipo_documento") not in ("factura", "factura_rectificativa", "albaran"):
         return None
@@ -200,7 +203,8 @@ def observacion(fila, texto=None, anterior=None):
     nif, clave = identidad
     revisados = campos_manuales(fila)
     pistas = []
-    nombre = nombre_seguro(fila.get("emisor_nombre"))
+    provisionales = {c.strip() for c in str(fila.get("campos_provisionales") or "").split("|")}
+    nombre = "" if "emisor_nombre" in provisionales else nombre_seguro(fila.get("emisor_nombre"))
     if (nombre and (not fila.get("origen_nombre_proveedor") or "emisor_nombre" in revisados)
             and ("emisor_nif" not in revisados or "emisor_nombre" in revisados)):
         pistas.append(("razon_social_revisada" if "emisor_nombre" in revisados else "razon_social_leida", nombre))

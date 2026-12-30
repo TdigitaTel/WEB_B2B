@@ -47,6 +47,7 @@ REFERENCIA_BU = re.compile(r"[A-Z]{2,3}\s*[-/]\s*6(?:\.\d{3}\.\d{3}|\d{6})(?![\w
 MILES_PEDIDO = re.compile(r"\d{1,3}(?:\.\d{3})+|6\d{3}\.\d{3}")
 # EGB imprime el pedido de siete cifras con un solo punto antes de las tres últimas.
 REFERENCIA_EGB = re.compile(r"6\d{3}\.\d{3}|6\d{6}")
+REFERENCIA_FLUIDRA = re.compile(r"[A-Z]{1,4}\d{2,8}\s*/\s*[A-Z]{2,3}\s*/\s*(6(?:\.\d{3}\.\d{3}|\d{6}))(?![\w.])", re.I)
 
 # Una referencia puede contener prefijos y números separados por guion o
 # barra. No acepta una cantidad decimal o una fecha como pedido.
@@ -76,6 +77,9 @@ def normalizar_referencia_pedido(valor: str) -> str:
 
 def numeros_pedido(referencia: str) -> list[str]:
     """Convierte 6.002.365 en 6002365; no interpreta ni expande intervalos."""
+    fluidra = REFERENCIA_FLUIDRA.fullmatch(referencia.strip())
+    if fluidra:
+        return [fluidra.group(1).replace('.', '')]
     numeros = []
     for bloque in re.findall(r"\d+(?:\.\d+)*", referencia):
         if "." not in bloque:
@@ -449,6 +453,12 @@ def es_grohe(fila):
                for campo in ("emisor_nombre", "emisor_nombre_extraido", "proveedor"))
 
 
+def es_fluidra(fila):
+    fila = fila or {}
+    nif = normalizar_nif(fila.get("emisor_nif"))
+    return nif == "A08503930" if nif else compacto(fila.get("emisor_nombre") or "").startswith("FLUIDRACOMERCIAL")
+
+
 def referencia_visible(fila, valor):
     """Mantiene el literal de la factura en los datos y normaliza la vista."""
     m = REF_GROHE.fullmatch(valor) if es_grohe(fila) else None
@@ -459,7 +469,7 @@ def referencia_visible(fila, valor):
 
 
 def version_pedidos(fila):
-    return VERSION_VALIDACION_PEDIDOS + ("-grohe1" if es_grohe(fila) else "")
+    return VERSION_VALIDACION_PEDIDOS + ("-grohe1" if es_grohe(fila) else "-fluidra1" if es_fluidra(fila) else "")
 
 
 def pedidos_grohe(texto, fila):
@@ -469,6 +479,24 @@ def pedidos_grohe(texto, fila):
             for m in SU_REF_GROHE.finditer(texto)]
 
 
+def pedidos_fluidra(texto, fila):
+    """Recupera S.REF. en la columna fiscal de facturas de Fluidra a BU."""
+    fila = fila or {}
+    if not es_fluidra(fila):
+        return []
+    if not identidad_destinatario_pedido(fila):
+        return []
+    lineas = texto.splitlines()
+    for i, linea in enumerate(lineas):
+        if not re.search(r"\bCLIENTE\b.*\bC\.?\s*I\.?\s*F\.?\s+S\.?\s*REF\.?", linea, re.I):
+            continue
+        for siguiente in lineas[i + 1:i + 3]:
+            m = re.search(r"(?<!\w)(?:ES)?B15794092\s+(" + REFERENCIA_FLUIDRA.pattern + r")", siguiente, re.I)
+            if m:
+                return [{"referencia": m.group(1), "etiqueta": "S.REF.", "corroborado": True}]
+    return []
+
+
 def extraer_pedidos_locales(texto: str, fila: dict | None = None) -> list[dict]:
     """Extrae referencias comprobadas en cada página del PDF, sin usar IA."""
     paginas = re.findall(r"(?m)^--- PÁGINA (\d+) ---\s*$", texto) or ["1"]
@@ -476,7 +504,7 @@ def extraer_pedidos_locales(texto: str, fila: dict | None = None) -> list[dict]:
     for numero in paginas:
         pagina = pagina_texto(texto, numero)
         from .wilo import pedidos_wilo
-        for pedido in pedidos_wilo(pagina, fila) + pedidos_grohe(pagina, fila) + pedidos_en_pagina(pagina) + pedidos_ibide(pagina, fila) + pedidos_egb(pagina, fila) + pedidos_etoos(pagina, fila):
+        for pedido in pedidos_wilo(pagina, fila) + pedidos_grohe(pagina, fila) + pedidos_fluidra(pagina, fila) + pedidos_en_pagina(pagina) + pedidos_ibide(pagina, fila) + pedidos_egb(pagina, fila) + pedidos_etoos(pagina, fila):
             item = {**pedido, "pagina": numero}
             if item not in salida:
                 salida.append(item)

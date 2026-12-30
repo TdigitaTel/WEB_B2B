@@ -5,7 +5,7 @@ from unittest import TestCase
 from test_versiones_documento import factura
 from app.documentos_ia.destinos_sharepoint import plan_proveedor, estado_y_carpeta, PROCESADAS, NO_IDENTIFICADAS
 from app.documentos_ia.informes import generar_informe_html, pedido_sin_confirmar
-from app.documentos_ia.revisiones import preparar_revisiones, guardar_ronda, registrar_cambios, aplicar_revisiones
+from app.documentos_ia.revisiones import preparar_revisiones, guardar_ronda, registrar_cambios, aplicar_revisiones, huellas_pendientes_sync
 from app.documentos_ia.marcas_reproceso import marcar, plan
 from cache_pruebas import preparar_cache_pruebas
 from app.documentos_ia.memoria_proveedores import guardar_observacion
@@ -22,9 +22,41 @@ class TestRevisionTipificada(TestCase):
         self.assertEqual(fila["emisor_nif"], "")
         with TemporaryDirectory() as carpeta:
             html = generar_informe_html(Path(carpeta), [fila], {}).read_text()
-        self.assertIn("Procesado · revisar", html)
+        self.assertIn('data-estado="Clasificado"', html)
         self.assertIn("B88117940", html)
         self.assertIn("Por corroborar", html)
+
+    def test_procesado_actualiza_valores_y_mantiene_aviso(self):
+        fila = factura(clasificacion="pendiente", estado="Pendiente", emisor_nif="", destinatario_nif="",
+                       numero_documento="", motivo="Identificación por nombre; falta NIF impreso en alguna parte",
+                       observacion_visual="emisor_nif: B88117940 | destinatario_nif: B15794092 | numero_documento: F-33")
+        db = preparar_cache_pruebas(Path(':memory:'))
+        try:
+            preparar_revisiones(db)
+            vista = aplicar_revisiones(db, [fila])[0]
+            self.assertEqual(vista['numero_documento'], 'F-33')
+            self.assertEqual(vista['emisor_nif'], 'B88117940')
+            self.assertEqual(vista['estado'], 'Clasificado')
+            self.assertIn('numero_documento', vista['campos_provisionales'])
+            self.assertEqual(fila['numero_documento'], '')
+            with TemporaryDirectory() as carpeta:
+                html = generar_informe_html(Path(carpeta), [vista], {}).read_text()
+            self.assertIn('data-corroborar="true"', html)
+            self.assertIn('data-estado="Clasificado"', html)
+            self.assertIn('Por corroborar', html)
+        finally:
+            db.close()
+
+    def test_documento_antes_pendiente_se_encola_para_traslado(self):
+        fila = factura(estado='Clasificado - revisar', estado_sharepoint='02. Pendientes Revision')
+        db = preparar_cache_pruebas(Path(':memory:'))
+        try:
+            preparar_revisiones(db)
+            self.assertIn(fila['sha256'], huellas_pendientes_sync(db, [fila], {}))
+            fila['estado_sharepoint'] = '01. Procesadas'
+            self.assertNotIn(fila['sha256'], huellas_pendientes_sync(db, [fila], {}))
+        finally:
+            db.close()
 
     def test_sin_propuesta_o_con_error_no_se_procesa(self):
         fila = factura(clasificacion="pendiente", estado="Pendiente", emisor_nif="", destinatario_nif="",
