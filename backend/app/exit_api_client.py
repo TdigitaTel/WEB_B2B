@@ -40,7 +40,7 @@ def order_payload(customer, items, notes='', delivery_date=None, *, delegation, 
         units=int(quantity) if quantity == quantity.to_integral_value() else float(quantity)
         if isinstance(units,float) and (not math.isfinite(units) or Decimal(str(units)) != quantity):
             raise ValueError('La cantidad no se puede enviar a EXIT sin perder precisión')
-        lines.append({'CodigoArticulo':code,'Unidades':units})
+        lines.append({'CodigoArticulo':code,'Unidades':units,'EX_ArticuloKARDEX':'NO'})
     if not lines: raise ValueError('El pedido debe contener materiales')
     payload={'CodigoCliente':customer.strip(),'SeriePedido':series,'IdDelegacion':delegation.strip(),
              'Observaciones':notes,'Lineas':lines}
