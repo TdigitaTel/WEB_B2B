@@ -83,6 +83,10 @@ class Lector:
             pdf=carpeta/'documento.pdf'
             descargar(db,self.sp,clave_destino(self.sp),h,pdf,f.get('numero_documento'))
         texto,_=leer_pdf(pdf,ocr_total=False)
+        from .detalle_registro_honorarios import leer as leer_honorarios
+        honorarios = leer_honorarios(texto, f)
+        if honorarios:
+            return validar_materiales(honorarios, texto, f), {}, 'OCR local'
         from .dquarzo import leer as leer_dq,perfil
         dq=leer_dq(texto,f)
         if dq:
