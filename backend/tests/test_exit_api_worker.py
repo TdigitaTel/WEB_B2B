@@ -283,3 +283,47 @@ def test_partial_order_preserves_identity_without_resending(monkeypatch):
         assert event.sync_status==SyncStatus.error
         assert not worker.process_one(db)
     assert len(calls)==1
+
+
+def test_manual_retry_only_for_latest_confirmed_rejection(monkeypatch, exit_api_accounts):
+    from app.main import app
+    from fastapi.testclient import TestClient
+    from app.models import ExitApiCallLog
+    monkeypatch.setattr(settings, 'exit_api_password', 'test')
+    oid=make_order('WEB-API-REENVIO')
+    with SessionLocal() as db:
+        order=db.scalar(select(Order).where(Order.public_id==oid))
+        event_for(db,oid).sync_status=SyncStatus.error
+        order.sync_status=SyncStatus.error
+        call=ExitApiCallLog(order_id=order.id,order_number=order.order_number,method='POST',
+            url='https://example.test/api/PedV',request_body={},state='RESPUESTA',response_status=400)
+        db.add(call);db.commit();call_id=call.id
+    client=TestClient(app)
+    assert client.post('/api/v1/auth/login',json={'email':'RPA','password':'password123'}).status_code==200
+    calls=client.get('/api/v1/store/exit-api-settings/calls').json()['items']
+    assert next(row for row in calls if row['id']==call_id)['can_retry']
+    url=f'/api/v1/store/exit-api-settings/calls/{call_id}/retry'
+    assert client.post(url).status_code==200
+    assert client.post(url).status_code==409
+    with SessionLocal() as db:
+        assert event_for(db,oid).sync_status==SyncStatus.pending
+        event_for(db,oid).sync_status=SyncStatus.synced
+        db.commit()
+
+
+@pytest.mark.parametrize('status,state,identity',[(201,'RESPUESTA',False),(500,'RESPUESTA',False),(None,'SIN_RESPUESTA',False),(400,'RESPUESTA',True)])
+def test_manual_retry_blocks_uncertain_or_created_orders(monkeypatch,exit_api_accounts,status,state,identity):
+    from app.main import app
+    from fastapi.testclient import TestClient
+    from app.models import ExitApiCallLog
+    monkeypatch.setattr(settings, 'exit_api_password', 'test')
+    oid=make_order(f'WEB-NO-RETRY-{status}-{state}-{identity}')
+    with SessionLocal() as db:
+        order=db.scalar(select(Order).where(Order.public_id==oid))
+        event=event_for(db,oid);event.sync_status=SyncStatus.error
+        if identity:event.payload={'exit_identity':{'year':2026,'series':'AL','number':123}}
+        call=ExitApiCallLog(order_id=order.id,order_number=order.order_number,method='POST',url='https://example.test/api/PedV',request_body={},state=state,response_status=status)
+        db.add(call);db.commit();call_id=call.id
+    client=TestClient(app)
+    assert client.post('/api/v1/auth/login',json={'email':'RPA','password':'password123'}).status_code==200
+    assert client.post(f'/api/v1/store/exit-api-settings/calls/{call_id}/retry').status_code==409
