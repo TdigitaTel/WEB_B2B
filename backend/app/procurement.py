@@ -11,15 +11,16 @@ from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, func, insert, or_, select
+from sqlalchemy import delete, func, insert, or_, select, update
 from sqlalchemy.orm import Session
 from .db import get_db, SessionLocal
 from .models import User
 from .procurement_models import ProcurementJob as Job, ProcurementBatch as Batch, ProcurementResult as Result
 from .replenishment import Filters, operator, enrich_source, selected_product_codes, module_settings, audit
-from .replenishment_source import list_replenishment_codes, read_replenishment_source, read_procurement_terms
+from .replenishment_source import list_replenishment_codes, read_replenishment_source, read_procurement_terms, read_company_abc_consumption, CALCULATION_DELEGATIONS
 from .category_visibility import hidden_codes
 from .procurement_engine import calculate
+from .procurement_abc import classifications
 
 logger=logging.getLogger(__name__)
 router=APIRouter(prefix='/api/v1/store/replenishment/procurement',tags=['procurement'],dependencies=[Depends(operator)])
@@ -126,17 +127,17 @@ def export(public_id:str,basis:str=Query('MEAN',pattern='^(MEAN|MEDIAN|MODE)$'),
     append(sheet,['Propuesta de compra · '+basis]);append(sheet,['Filtros de cálculo',cell_text(json.dumps(job.request,ensure_ascii=False))])
     append(sheet,['Filtros de consulta',cell_text(json.dumps(dict(q=q,area_id=area_id,family_id=family_id,subfamily_id=subfamily_id,type_id=type_id,brand=brand,only_buy=only_buy),ensure_ascii=False))])
     append(sheet,['No genera pedidos ni modifica EXIT. Red completa: Almeiras + cuatro delegaciones.'])
-    append(sheet,['Objetivo = consumo diario × (días de cobertura + plazo de entrega) + seguridad. Compra = max(0, objetivo − (stock + entradas − salidas)).'])
+    append(sheet,['En los nuevos cálculos: objetivo = consumo diario × (cobertura + entrega) + seguridad; disponible = stock + entradas − pendiente de servir. Salidas en tránsito informativas.'])
     append(sheet,['Entradas pendientes sin fecha: verificar llegada y compensación de traspasos internos. EX_multiplo es de despacho: validar el formato de compra con proveedor.'])
     append(sheet,['Código','Descripción','Marca','Familia','Subfamilia','Tipo','Unidad','Stock red','Stock Almeiras','Entradas','Salidas','Disponible',
-        'Referencia mensual guardada (30 días en NET_PERIOD_V2)','Base diaria','Desviación diaria','Cobertura EXIT (días)','Entrega EXIT (días)','Seguridad','Objetivo','Compra base','Con múltiplo EXIT','Múltiplo EXIT','Flag','Avisos','Datos EXIT','Ventas del periodo','Devoluciones del periodo','Neto del periodo','Días analizados','Método de consumo'])
+        'Referencia mensual guardada (30 días en NET_PERIOD_V2)','Base diaria','Desviación diaria','Cobertura EXIT (días)','Entrega EXIT (días)','Seguridad','Objetivo','Compra base','Con múltiplo EXIT','Múltiplo EXIT','Flag','Avisos','Datos EXIT','Ventas del periodo','Devoluciones del periodo','Neto del periodo','Días analizados','Método de consumo','ABC empresa','ABC Almeiras','ABC San Diego','ABC Ferrol','ABC Santiago','ABC Sanxenxo','Entradas pendientes EXIT','Intercambios entrantes','Salidas pendientes EXIT','Intercambios salientes informativos'])
     query=result_query(job,basis,q,area_id,family_id,subfamily_id,type_id,brand,only_buy)
     for stored in db.scalars(query.order_by(Result.sku).execution_options(yield_per=100)):
         row=stored.payload;p=row['variants'][basis]
         values=[row['sku'],row['description'],row.get('brand_name'),row.get('family'),row.get('subfamily'),row.get('type'),row.get('unit_type'),
             row['stock'],row['central_stock'],row['incoming'],row['outgoing'],row['inventory_position'],row['monthly_mean'],p['daily_reference'],row['daily_std'],
             row['coverage_days'],row['lead_days'],p['safety_stock'],p['target_stock'],p['quantity'],p['quantity_with_multiple'],row.get('exit_multiple'),
-            row['exceptionality']['level'],'; '.join(row['notes']),row['captured_at'],row.get('gross_sales'),row.get('returns'),row['gross_sales']-row['returns'] if row.get('gross_sales') is not None and row.get('returns') is not None else None,row['observed_days'],row.get('consumption_method','MONTHLY_NORMALIZED_V1')]
+            row['exceptionality']['level'],'; '.join(row['notes']),row['captured_at'],row.get('gross_sales'),row.get('returns'),row['gross_sales']-row['returns'] if row.get('gross_sales') is not None and row.get('returns') is not None else None,row['observed_days'],row.get('consumption_method','MONTHLY_NORMALIZED_V1'),row.get('abc_company','Sin calcular'),*[row.get('abc_delegations',{}).get(d,'Sin calcular') for d in CALCULATION_DELEGATIONS],row.get('incoming_exit'),row.get('incoming_transit'),row.get('outgoing_exit'),row.get('outgoing_transit')]
         append(sheet,[cell_text(value) if isinstance(value,str) else value for value in values])
     stream=io.BytesIO();book.save(stream)
     return Response(stream.getvalue(),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename="aprovisionamiento.xlsx"'})
@@ -193,6 +194,23 @@ def process_job(jid,token):
         with SessionLocal() as db:
             job=owned(db,jid,token)
             if job.processed_articles!=job.total_articles or job.completed_batches!=job.total_batches:raise ValueError('Faltan bloques de compra; no se publicará un resultado parcial.')
+            job.phase='Clasificando consumo ABC de toda la empresa';db.commit()
+        abc=classifications(read_company_abc_consumption(request.filters.date_from, request.filters.date_to))
+        with SessionLocal() as db:
+            job=owned(db,jid,token)
+            last_id=0
+            while True:
+                page=db.execute(select(Result.id,Result.sku,Result.payload).where(
+                    Result.job_id==jid,Result.id>last_id).order_by(Result.id).limit(250)).all()
+                if not page:break
+                pending=[]
+                for result_id,sku,payload in page:
+                    value=dict(payload)
+                    value['abc_company']=abc['company'].get(sku,'Sin consumo')
+                    value['abc_delegations']={d:abc['delegations'][d].get(sku,'Sin consumo') for d in CALCULATION_DELEGATIONS}
+                    pending.append({'id':result_id,'payload':value})
+                db.execute(update(Result),pending)
+                last_id=page[-1].id
             job.status='COMPLETED';job.phase='Propuesta de compra completa';job.error=None
             # Retain two successful snapshots per operator; failed calculations cannot delete the previous result.
             old=list(db.scalars(select(Job.id).where(Job.created_by==job.created_by,Job.status=='COMPLETED',Job.id!=jid).order_by(Job.id.desc()).offset(1)))
