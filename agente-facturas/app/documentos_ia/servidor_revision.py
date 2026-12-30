@@ -43,7 +43,6 @@ SYNC_EN_CURSO = False
 SYNC_POSEE_REPOSITORIO = False
 SYNC_ERROR = ""
 SYNC_GENERACION = 0
-SYNC_REPETIR = False
 SYNC_ULTIMO_INFORME = {"pendientes": 0, "resultado": {}}
 
 
@@ -175,7 +174,7 @@ def trabajador_sincronizacion():
     se permite otro proceso de publicación. La escritura de revisiones no
     toca la ronda automática; la marca confirmada evita perder esos cambios.
     """
-    global SYNC_EN_CURSO, SYNC_POSEE_REPOSITORIO, SYNC_ERROR, SYNC_GENERACION, SYNC_REPETIR
+    global SYNC_EN_CURSO, SYNC_POSEE_REPOSITORIO, SYNC_ERROR, SYNC_GENERACION
     from .sincronizacion_sharepoint import bloqueo_repositorio
     db = contexto = None
     tomado = False
@@ -211,17 +210,13 @@ def trabajador_sincronizacion():
                     SYNC_POSEE_REPOSITORIO = False
                     SYNC_EN_CURSO = False
                     SYNC_GENERACION += 1
-                    if SYNC_REPETIR:
-                        SYNC_REPETIR = False
-                        solicitar_sincronizacion()
 
 
 def solicitar_sincronizacion():
     """Evita trabajos duplicados. Devuelve inmediatamente aunque Graph sea lento."""
-    global SYNC_EN_CURSO, SYNC_ERROR, SYNC_REPETIR
+    global SYNC_EN_CURSO, SYNC_ERROR
     with BLOQUEO_EDICION:
         if SYNC_EN_CURSO:
-            SYNC_REPETIR = True
             return False
         SYNC_EN_CURSO = True
         SYNC_ERROR = ""
@@ -567,12 +562,6 @@ class RevisionHTTP(BaseHTTPRequestHandler):
                        "No se pudo completar la modificación. Comprueba PostgreSQL y recarga el informe.")
             self.error(mensaje, 500, guardado=guardado)
             return
-        if sincronizacion_habilitada():
-            try:
-                solicitar_sincronizacion()
-            except Exception as error:
-                traza.error(error)
-                print("No se pudo iniciar la sincronización automática; el cambio sigue guardado.", flush=True)
         destino = "/?guardado=1#" + ("detalle-" if linea else "documento-") + quote(huella)
         if self.solicita_json():
             self.responder_json(200, {"ok": True, "url": destino, "sincronizacion_pendiente": sincronizacion_habilitada()})
@@ -603,8 +592,6 @@ def main():
         from .control_b2b import preparar, iniciar_programador
         preparar()
         iniciar_programador()
-    if sincronizacion_habilitada() and SYNC_ULTIMO_INFORME["pendientes"]:
-        solicitar_sincronizacion()
     print(f"Informe editable en http://{HOST} o http://localhost:{PUERTO}", flush=True)
     Thread(target=actualizar_tras_proceso,daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PUERTO), RevisionHTTP).serve_forever()

@@ -4,6 +4,7 @@ from .models import OperatorAccess
 
 MODULES = {'labels': 'Albaranes y etiquetas', 'orders': 'Pedidos', 'replenishment': 'Reposición', 'settings': 'Parámetros',
            'customers': 'Accesos de clientes', 'categories': 'Categorías e imágenes', 'agents': 'Agentes', 'users': 'Accesos de usuarios', 'all_delegations': 'Operar en todas las delegaciones',
+           'incident_access':'Incidencias · acceso y registro',
            'incident_supervise':'Incidencias · gestionar procesos autorizados',
            'incident_config':'Incidencias · configurar flujos y responsables'}
 
@@ -11,6 +12,17 @@ MODULES = {'labels': 'Albaranes y etiquetas', 'orders': 'Pedidos', 'replenishmen
 def rpa_incident_delete(user,access):
     # Identity comes from the unique EXIT-backed web login, never the display name or a submitted flag.
     return bool(user.active and user.role in {'ADMIN','OPERADOR_TIENDA'} and access is not None and (user.access_code or '').strip().casefold()=='rpa')
+
+
+def stored_permissions(access):
+    permisos = {key: access.permissions.get(key) is True for key in MODULES}
+    # Conserva los permisos de gestión explícitos anteriores; el acceso
+    # general que se concedía a todos no se traslada automáticamente.
+    if 'incident_access' not in access.permissions:
+        permisos['incident_access'] = any(permisos[key] for key in ('incident_supervise', 'incident_config'))
+    if not permisos['incident_access']:
+        permisos['incident_supervise'] = permisos['incident_config'] = False
+    return permisos
 
 
 def permissions_for(user, db):
@@ -22,8 +34,10 @@ def permissions_for(user, db):
     # Compatibilidad mientras se trasladan cuentas existentes; las cuentas nuevas
     # tienen siempre un registro y deniegan por defecto los módulos no asignados.
     if access is None:
-        return {**{key:not key.startswith('incident_') and key != 'agents' for key in MODULES}, 'incident_access':True, 'incident_create':True, 'incident_delete':False}
-    return {**{key: access.permissions.get(key) is True for key in MODULES}, 'incident_access':True, 'incident_create':True,'incident_delete':rpa_incident_delete(user,access)}
+        return {**{key:not key.startswith('incident_') and key != 'agents' for key in MODULES}, 'incident_create':False, 'incident_delete':False}
+    permisos = stored_permissions(access)
+    return {**permisos, 'incident_create':permisos['incident_access'],
+            'incident_delete':permisos['incident_access'] and rpa_incident_delete(user,access)}
 
 
 def check_operator_path(user, db, path, method):
@@ -38,6 +52,7 @@ def check_operator_path(user, db, path, method):
     for prefix, key in (
         ('/api/v1/store/operator-access', 'users'),
         ('/api/v1/store/agents', 'agents'),
+        ('/api/v1/store/incidents', 'incident_access'),
         ('/api/v1/store/agent-settings', 'settings'),
         ('/api/v1/store/label-settings', 'settings'),
         ('/api/v1/store/delivery-labels', 'labels'),
