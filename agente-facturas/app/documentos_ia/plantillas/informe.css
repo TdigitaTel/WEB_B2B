@@ -865,7 +865,6 @@ footer {
 .datos-version dd {margin: 3px 0 0; overflow-wrap:anywhere;}
 
 .panel-sync {margin:0 0 12px;padding:12px 16px;}
-.panel-sync-pendiente {background:#fff5e3;border-color:#d9a334;border-left:5px solid #b47600;color:#714700;font-weight:600;}
 .panel-sync p {margin:0;}
 .tarjeta small {display:block;color:#546679;font-size:.8rem;margin-top:5px;}
 .tarjeta .documentos-unicos {font-size:.92rem;font-weight:600;color:var(--ink);}
