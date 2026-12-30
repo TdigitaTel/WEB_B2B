@@ -12,6 +12,8 @@ from .exit_order_key import apply_key, record_key
 from .exit_orders import upsert_exit_order
 from .models import ExitApiCallLog, IntegrationOutbox, Order, OrderItem, OrderStatusHistory, SyncStatus, User
 from .exit_api_log import clean_body, clean_url
+from .sales_order_series import resolve_active_series
+from fastapi import HTTPException
 
 log = logging.getLogger(__name__)
 
@@ -53,9 +55,13 @@ def process_one(db):
             observations = ' | '.join(str(x) for x in [order.order_number, order.customer_reference, order.job_name,
                                                         order.notes, f'Delegación solicitada: {order.delegation_code}',
                                                         order.delivery_address] if x)
+            try:
+                serie = resolve_active_series(db, order.company_code, order.delegation_code)['series_code']
+            except HTTPException as exc:
+                raise ValueError(str(exc.detail)) from exc
             payload = order_payload(order.customer_code, [{'sku': item.sku, 'quantity': item.quantity} for item in items],
-                                    observations, delivery_date(order), delegation=order.delegation_code)
-            if not (settings.exit_api_url and settings.exit_api_username and settings.exit_api_password):
+                                    observations, delivery_date(order), delegation=order.delegation_code, series=serie)
+            if not (settings.exit_api_url and settings.exit_api_client_id > 0 and settings.exit_api_key and settings.exit_api_username and settings.exit_api_password):
                 raise ValueError('Faltan las credenciales de la API EXIT')
         except ValueError as exc:
             event.sync_status = SyncStatus.error
@@ -69,7 +75,7 @@ def process_one(db):
         event.sync_status = SyncStatus.error
         event.last_error = 'Envío iniciado; comprueba EXIT antes de volver a enviar.'
         call = ExitApiCallLog(order_id=order.id, order_number=order.order_number, method='POST',
-                              url=clean_url(settings.exit_api_url.rstrip('/') + '/api/Pedido'),
+                              url=clean_url(settings.exit_api_url.rstrip('/') + '/api/PedV'),
                               request_body=clean_body(payload))
         db.add(call)
         db.commit()
@@ -86,6 +92,7 @@ def process_one(db):
             db.commit()
         try:
             result = create_order(settings.exit_api_url, settings.exit_api_username, settings.exit_api_password, payload,
+                                  client_id=settings.exit_api_client_id, api_key=settings.exit_api_key,
                                   on_response=record_response, on_error=record_error)
         except (ValueError, ExitApiRejected, ExitApiUncertain) as exc:
             if call.state == 'INICIADA':
@@ -99,6 +106,13 @@ def process_one(db):
             return True
         identity = {'year': result.year, 'series': result.series, 'number': result.number}
         event.payload = {**event.payload, 'exit_identity': identity}
+        if result.needs_review:
+            event.last_error = 'Pedido creado parcialmente o con avisos en EXIT; revisar las líneas antes de continuar.'
+            event.sync_status = SyncStatus.error
+            order.sync_status = SyncStatus.error
+            _note(db, order, f"Pedido EXIT {result.year}/{result.series}/{result.number}: creación con incidencias; no reenviar.")
+            db.commit()
+            return True
         event.last_error = 'EXIT respondió con el número; pendiente de verificar el pedido completo.'
         event.sync_status = SyncStatus.error
         _note(db, order, f"EXIT respondió con {result.year}/{result.series}/{result.number}; verificando el detalle.")
