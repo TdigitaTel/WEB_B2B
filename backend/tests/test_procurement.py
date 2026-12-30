@@ -96,6 +96,7 @@ def client():
 def setup_source(monkeypatch,codes):
     calls=[]
     monkeypatch.setattr(module,'list_replenishment_codes',lambda *args:list(codes))
+    monkeypatch.setattr(module,'read_company_abc_consumption',lambda *args:[{'sku':sku,'delegation':d,'consumption':'60'} for sku in codes for d in D])
     def read(start,end,selected,limit):
         assert len(selected)<=1000 and limit==1000
         calls.append(list(selected));return source(selected)
@@ -118,6 +119,7 @@ def test_queue_publication_pagination_filters_export_and_no_replenishment_replac
     monkeypatch.setattr(module,'read_replenishment_source',lambda *args:pytest.fail('Viewing a saved purchase must not read EXIT'))
     result=client.get(BASE+f'/jobs/{jid}/results?page=2').json();assert result['total']==1003 and len(result['items'])==50
     assert result['items'][0]['sku']=='BUY-0050'
+    assert result['items'][0]['abc_company']=='A' and result['items'][0]['abc_delegations']['00']=='A'
     filtered=client.get(BASE+f'/jobs/{jid}/results?q=BUY-0001&brand=42&only_buy=true').json()
     assert filtered['total']==1 and filtered['items'][0]['proposal']['quantity']==845
     assert client.get(BASE+f'/jobs/{jid}/results?brand=missing').json()['total']==0
@@ -190,3 +192,27 @@ def test_purchase_proposals_are_private_and_customer_cannot_access(client,monkey
     assert admin.get(BASE+f'/jobs/{jid}').status_code==404
     assert admin.get(BASE+f'/jobs/{jid}/results').status_code==404
     assert TestClient(app).get(BASE+'/jobs/current').status_code==401
+
+
+def test_procurement_does_not_subtract_outgoing_transit_twice():
+    from app.replenishment_transit import add_transits
+    raw=source()
+    add_transits(raw['stocks'],[{'sku':'03283','origin':'A','destination':'B','units':8}],{'A':'00','B':'01'})
+    row=calculate(raw,False)[0]
+    assert row['incoming']==18 and row['outgoing']==13
+    assert row['incoming_exit']==10 and row['incoming_transit']==8
+    assert row['outgoing_exit']==5 and row['outgoing_transit']==8
+    assert row['inventory_position']==113
+    assert row['variants']['MEAN']['quantity']==837
+
+
+def test_abc_uses_company_consumption_even_when_calculation_filters_one_article(client,monkeypatch):
+    setup_source(monkeypatch,['ONLY'])
+    monkeypatch.setattr(module,'read_company_abc_consumption',lambda *args:[
+        {'sku':'OTHER','delegation':'00','consumption':'90'},
+        {'sku':'ONLY','delegation':'00','consumption':'10'}])
+    job=client.post(BASE+'/jobs',json=request()).json()['id']
+    assert module.process_one()
+    row=client.get(BASE+f'/jobs/{job}/results').json()['items'][0]
+    assert row['abc_company']=='B' and row['abc_delegations']['00']=='B'
+    assert row['abc_delegations']['01']=='Sin consumo'
