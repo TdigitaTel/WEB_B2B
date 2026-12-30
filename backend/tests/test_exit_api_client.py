@@ -16,6 +16,7 @@ def test_payload_preserves_series_decimals_and_local_delegation():
     assert result['FechaEntrega']=='2026-12-10T00:00:00'
     assert 'Delegación solicitada: 00' in result['Observaciones']
     assert 'idDelegacion' not in result
+    assert 'EX_CreadoPideFacil' not in result
     with pytest.raises(ValueError,match='precisión'):
         order_payload('1',[{'sku':'1','quantity':Decimal('0.1234567890123456789')}],delegation='01',series='AL')
     with pytest.raises(ValueError): order_payload('1',[],delegation='01',series='AL')
