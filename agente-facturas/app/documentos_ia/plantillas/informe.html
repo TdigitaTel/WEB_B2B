@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Procesamiento documental | Bermúdez Ulloa</title>
+<style>
+${estilos}
+</style></head>
+<body>
+<header>
+<strong>Bermúdez Ulloa · Administración</strong>
+<span>Procesamiento documental</span>
+</header>
+<main>
+<div class="encabezado">
+<div>
+<h1>Informe de procesamiento</h1>
+<p class="muted">Último análisis: ${fecha} · ${zona} · ${modo}</p>
+</div>
+<div class="botones">
+${boton_sync}
+<a class="boton" href="/historial">Historial de procesamiento</a>
+<a class="boton" href="/exclusiones">Exclusiones</a>
+<a class="boton" href="/memoria">Memoria de proveedores</a>
+<a class="boton" href="./registro_documentos.xlsx" download>Descargar Excel</a>
+<a class="boton" href="./registro_documentos.csv" download>Descargar cabeceras CSV</a>
+<a class="boton" href="./detalle_materiales.csv" download>Descargar materiales CSV</a>
+</div>
+</div>
+<!--estado-ejecuciones-->
+${panel_sync}
+<section class="grid" aria-label="Resumen de documentos">
+<div class="tarjeta">
+<span>PDF únicos revisados</span>
+<strong>${total_pdf}</strong><small>${sp_total}</small>
+</div>
+<div class="tarjeta">
+<span>${etiqueta_procesadas}</span>
+<strong>${clasificados}</strong><small>${sp_clasificados}</small>
+</div>
+<div class="tarjeta">
+<span>${etiqueta_pendientes}</span>
+<strong>${incidencias_total}</strong>${documentos_pendientes}<small>${sp_incidencias}</small>
+</div>
+<div class="tarjeta">
+<span>${etiqueta_duplicadas}</span>
+<strong>${duplicados}</strong><small>${sp_duplicados}</small>
+</div>
+<div class="tarjeta">
+<span>${etiqueta_no_identificadas}</span>
+<strong>${no_identificadas}</strong>${documentos_no_identificados}<small>${sp_no_identificadas}</small>
+</div>
+</section>
+<section class="aviso${clase_aviso}" aria-label="Incidencias del procesamiento">
+<div class="aviso-cabecera"><strong>${aviso}</strong>${boton_incidencias}</div>
+${lista_incidencias}
+</section>
+<div class="subgrid">
+<section class="panel">
+<h2>Mostrar documentos</h2>
+<p class="muted explicacion-filtros">Marca los tipos que quieras consultar. Todos se procesan y se incluyen en el Excel.</p>
+<div class="tipos">${filtros_documentos}</div>
+</section>
+<section class="panel">
+<h2>Esta ejecución</h2>
+<div class="info">
+<div>
+<span>Reutilizados</span>
+<strong>${reutilizados}</strong>
+</div>
+<div>
+<span>${etiqueta_duplicadas}</span>
+<strong>${duplicados}</strong>
+</div>
+<div>
+<span>Bases conciliadas</span>
+<strong>${conciliadas}</strong>
+</div>
+<div>
+<span>Llamadas a IA</span>
+<strong>${llamadas}</strong>
+</div>
+<div>
+<span>Errores de API</span>
+<strong>${errores}</strong>
+</div>
+<div>
+<span>Coste estimado USD</span>
+<strong>${costo}</strong>
+</div>
+<div>
+<span>Líneas de materiales</span>
+<strong>${total_lineas}</strong>
+</div>
+<div>
+<span>Líneas por revisar</span>
+<strong>${revisar_lineas}</strong>
+</div>
+</div>
+</section>
+</div>
+<section class="panel panel-tabla">
+<div class="barra">
+<h2>Documentos por proveedor</h2>
+<div class="filtros">
+<div class="campo-filtro">
+<label for="buscar-numero">Nro. de documento</label>
+<input id="buscar-numero" type="search" placeholder="Factura o albarán" autocomplete="off">
+</div>
+<div class="campo-filtro">
+<label for="buscar">Búsqueda general</label>
+<input id="buscar" type="search" placeholder="Documento, empresa o material">
+</div>
+<div class="campo-filtro">
+<label for="buscar-pedido">Número de pedido BU</label>
+<input id="buscar-pedido" type="search" placeholder="Ej. 6002370" autocomplete="off">
+</div>
+<div class="campo-filtro">
+<label for="proveedor">Proveedor</label>
+<select id="proveedor"><option value="">Todos los proveedores</option>${opciones_proveedor}</select>
+</div>
+<div class="campo-filtro">
+<label for="estado">Estado</label>
+<select id="estado" aria-label="Estado">
+<option value="">Todos los estados</option>
+<option value="Clasificado">${etiqueta_procesadas}</option>
+<option value="Incidencia">${etiqueta_pendientes}</option>
+<option value="Duplicado">${etiqueta_duplicadas}</option>
+<option value="No identificada">${etiqueta_no_identificadas}</option>
+</select>
+</div>
+</div>
+</div>
+<div class="barra-fechas">
+<fieldset class="rango-fechas"><legend>Fecha de procesamiento</legend>
+<label>Desde <input id="procesado-desde" type="date" value="${fecha_desde}"></label>
+<label>Hasta <input id="procesado-hasta" type="date" value="${fecha_hasta}"></label>
+</fieldset>
+<fieldset class="rango-fechas"><legend>Fecha de correo recibido</legend>
+<label>Desde <input id="correo-desde" type="date" value="${fecha_desde}"></label>
+<label>Hasta <input id="correo-hasta" type="date" value="${fecha_hasta}"></label>
+</fieldset>
+<label class="incluir-sin-fecha"><input id="incluir-sin-fecha" type="checkbox" checked> Incluir documentos sin fecha registrada</label>
+<button type="button" class="boton" id="todas-fechas">Todas las fechas</button>
+</div>
+<p class="muted nota-fechas">Los totales superiores son globales y coinciden con las carpetas de SharePoint. Las fechas filtran la tabla.</p>
+<div class="scroll">
+<table>
+<thead id="columnas-documentos" hidden>
+<tr>
+<th>Nro. de documento</th>
+<th>Tipo</th>
+<th>Pedido BU</th>
+<th>Emisor</th>
+<th>Destinatario</th>
+<th>Fecha documento</th>
+<th>Procesado</th>
+<th class="numero">Base</th>
+<th class="numero">IVA</th>
+<th class="numero">Total</th>
+<th>Estado</th>
+</tr>
+</thead>
+<tbody id="filas">${filas_html}
+<tr id="sin-resultados"${sin_resultados_oculto}><td colspan="11" class="sin-resultados">No hay documentos visibles con los filtros seleccionados.</td></tr>
+</tbody>
+</table>
+</div>
+<div id="contador" class="pie" aria-live="polite">${visibles_iniciales} de ${total_documentos} documentos coincidentes</div>
+</section>
+<footer>Clasificado indica que el documento ha superado las reglas del piloto; no es una validación contable o fiscal. Las bases conciliadas mantienen su procedencia. El informe contiene datos internos y se genera desde los archivos existentes, no solo desde nuevos correos.</footer>
+</main>
+${editores_html}
+<script>
+${interaccion}
+</script></body></html>
+
+<!-- BU reglas SQL 1 -->

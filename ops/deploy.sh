@@ -60,7 +60,10 @@ rollback() {
   echo "El despliegue $target no superó la comprobación de salud." >&2
   if [[ -n "$previous" ]]; then
     echo "Restaurando versión $previous..." >&2
-    IMAGE_TAG="$previous" "${compose[@]}" up -d --no-build --remove-orphans
+    # La versión anterior puede no tener imagen del agente, especialmente
+    # durante el primer despliegue de producción.
+    "${compose[@]}" stop agente-facturas || true
+    IMAGE_TAG="$previous" "${compose[@]}" up -d --no-build --remove-orphans db api web replenishment-worker exit-order-worker order-email-worker customer-sync
   fi
 }
 trap rollback ERR
@@ -69,7 +72,12 @@ trap rollback ERR
 "${compose[@]}" up -d --remove-orphans
 
 for _ in $(seq 1 36); do
-  if curl --fail --silent "http://127.0.0.1:${API_PORT}/health" >/dev/null \
+  agent_ready=true
+  if [[ "$target" == "dev" || "$target" == "prod" ]]; then
+    agent_id="$("${compose[@]}" ps -q agente-facturas)"
+    [[ -n "$agent_id" ]] && [[ "$(docker inspect --format '{{.State.Health.Status}}' "$agent_id")" == "healthy" ]] || agent_ready=false
+  fi
+  if [[ "$agent_ready" == true ]] && curl --fail --silent "http://127.0.0.1:${API_PORT}/health" >/dev/null \
     && curl --fail --silent "http://127.0.0.1:${WEB_PORT}/" >/dev/null; then
     "${compose[@]}" exec -T api python -m scripts.cleanup_test_customers --apply
     "${compose[@]}" exec -T api python -m app.reclassify_materials
