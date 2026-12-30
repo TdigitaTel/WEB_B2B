@@ -40,7 +40,7 @@ class TestSyncManual(TestCase):
     def test_arranque_no_sincroniza_documentos_pendientes(self):
         db = MagicMock()
         db.execute.return_value.fetchone.return_value = (1,)
-        with patch.object(servidor, 'SALIDA', __import__('pathlib').Path('/private/tmp')), \
+        with patch.object(servidor, 'SALIDA', __import__('pathlib').Path(__import__('tempfile').gettempdir())), \
              patch.object(servidor, 'preparar_cache', return_value=db), \
              patch.object(servidor, 'preparar_revisiones'), \
              patch.object(servidor, 'preparar_historial'), \

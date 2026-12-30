@@ -205,7 +205,7 @@ def test_unconfigured_routing_and_configuration_permission(setup):
     assert creator.post(BASE,json=payload).status_code==409
     saved=configure(admin,accounts,scope='DELEGATION')
     assert creator.put(BASE+'/types/REPLENISHMENT',json=saved).status_code==403
-    assert login('operador@bermudez.test').get(BASE+'/options').status_code==200
+    assert login('operador@bermudez.test').get(BASE+'/options').status_code==403  # Sin permiso explícito
     # An enabled flow may deliberately cover one delegation, but another cannot enter it.
     other_payload={**payload,'delegation_id':'1:02'}
     response=other.post(BASE,json=other_payload);assert response.status_code==201,response.text

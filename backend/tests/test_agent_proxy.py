@@ -45,3 +45,18 @@ def test_configuracion_de_agente_solo_para_it():
     assert not es_responsable_it(administradora, DB(acceso_admini))
     acceso_rpa.permissions = {"agents": True}
     assert not es_responsable_it(rpa, DB(acceso_rpa))
+
+
+def test_usuarios_con_permiso_agentes_pueden_sincronizar(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+    from app import agent_proxy
+    usuario = SimpleNamespace(role='OPERADOR_TIENDA', id=2, active=True, access_code='admini')
+    request = SimpleNamespace(method='POST')
+    reenviar = AsyncMock(return_value='enviado')
+    monkeypatch.setattr(agent_proxy, 'reenviar', reenviar)
+    assert asyncio.run(agent_proxy.documentos(request, 'sincronizar', usuario, DB(SimpleNamespace(permissions={'agents': True})))) == 'enviado'
+    reenviar.assert_awaited_once_with(request, 'sincronizar')
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(agent_proxy.documentos(request, 'sincronizar', usuario, DB(SimpleNamespace(permissions={}))))
+    assert error.value.status_code == 403

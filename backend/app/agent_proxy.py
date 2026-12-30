@@ -51,10 +51,9 @@ async def documentos(request: Request, ruta: str = "", user: User = Depends(requ
             raise HTTPException(404, "Documento no disponible")
     elif ruta not in POST_PATHS:
         raise HTTPException(404, "Acción no disponible")
-    es_it = es_responsable_it(user, db)
-    if ruta == "sincronizar" and not es_it:
-        raise HTTPException(403, "Solo administrador o RPA pueden ejecutar el proceso")
-    return await reenviar(request, ruta, ocultar_sincronizacion=not es_it)
+    if not permissions_for(user, db).get("agents"):
+        raise HTTPException(403, "No tienes permiso para acceder a Agentes")
+    return await reenviar(request, ruta)
 
 
 @settings_router.api_route("/{ruta}", methods=["GET", "POST"])
@@ -66,7 +65,7 @@ async def configuracion(request: Request, ruta: str, user: User = Depends(requir
     return await reenviar(request, ruta)
 
 
-async def reenviar(request: Request, ruta: str, ocultar_sincronizacion: bool = False):
+async def reenviar(request: Request, ruta: str):
     if not settings.jwt_secret or settings.jwt_secret == "desarrollo_local_cambiar":
         raise HTTPException(503, "La conexión del agente no está configurada")
     contenido = await request.body()
@@ -90,8 +89,6 @@ async def reenviar(request: Request, ruta: str, ocultar_sincronizacion: bool = F
     cuerpo = respuesta.content
     if tipo.startswith("text/html"):
         cuerpo = adaptar_html(cuerpo)
-        if ocultar_sincronizacion:
-            cuerpo = cuerpo.replace(b"</head>", b"<style>#form-sync{display:none!important}</style></head>", 1)
     elif tipo.startswith("application/json"):
         try:
             data = respuesta.json()
