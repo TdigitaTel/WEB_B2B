@@ -957,9 +957,13 @@ def orders(date_from: date | None = None, date_to: date | None = None,
         linked.update(row.id for row in shadows)
         if user.own_orders_only and (local is None or local.user_id != user.id):
             continue
-        if local is None:
+        if local is None and record.store_code.strip():
             local = upsert_exit_order(db, record, user)
             all_local_rows.append(local)
+        elif local is None:
+            # EXIT puede devolver pedidos sin delegación. Mostrarlos sin crear
+            # una asignación ni vincularlos a una delegación supuesta.
+            logger.warning("Pedido EXIT sin delegación; se muestra sin asignar")
         if local:
             identity = record_key(record)
             if identity and local.origen_pedido == 'B2B':
@@ -993,7 +997,7 @@ def orders(date_from: date | None = None, date_to: date | None = None,
         else:
             payload = {"id": f"exit:{record.exit_order_id}", "number": record.exit_order_id,
                        "exit_number": record.exit_order_id, "web_number": None, "nro_pedido_exit": record.exit_order_id,
-                       "local_order": False, "store": delegation_name(record.store_code, record.company_code), "store_code": record.store_code, "company_code": record.company_code, "delegation_code": record.store_code,
+                       "local_order": False, "store": delegation_name(record.store_code, record.company_code) if record.store_code else "Sin delegación", "store_code": record.store_code, "company_code": record.company_code, "delegation_code": record.store_code,
                        "customer_code": record.customer_code, "customer": exit_customer_name(record.customer_code),
                        "customer_reference": record.customer_reference, "job_name": record.job_name,
                        "notes": record.notes, "subtotal": float(record.subtotal), "tax_total": float(record.tax_total),
