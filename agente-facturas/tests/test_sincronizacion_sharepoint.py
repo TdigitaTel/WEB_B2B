@@ -348,7 +348,9 @@ class TestSincronizacion(TestCase):
             self.assertEqual(efectiva["estado"], "Clasificado")
             # Una propuesta realmente discrepante no se resuelve por fuerza.
             discrepante = dict(nueva, observacion_visual="emisor_nombre: Otra empresa SL")
-            self.assertEqual(aplicar_revisiones(db,[discrepante])[0]["emisor_nombre"], "")
+            propuesta = aplicar_revisiones(db,[discrepante])[0]
+            self.assertEqual(propuesta["emisor_nombre"], "Otra empresa SL")
+            self.assertIn("emisor_nombre", propuesta["campos_provisionales"])
             db.close()
 
 class TestCuentasDinamicas(TestCase):

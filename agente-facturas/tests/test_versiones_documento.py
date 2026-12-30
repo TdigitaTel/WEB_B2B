@@ -43,7 +43,7 @@ class TestVersiones(TestCase):
         a = factura("a", "F-7")
         b = factura("b", "F-7", base_imponible="320.00", iva="67.20", importe_total="387.20")
         singles = [factura(h, f"F-{i}", estado="Clasificado - revisar",
-                           motivo="Fecha por verificar") for i, h in enumerate("cdef01", 1)]
+                           motivo="Fecha por verificar", tabla_completa_detalle=False) for i, h in enumerate("cdef01", 1)]
         procesada = factura("2", "F-8")
         duplicada = factura("3", "F-8")
         filas = relacionar_versiones([a, b, *singles, procesada, duplicada])
@@ -61,7 +61,7 @@ class TestVersiones(TestCase):
         self.assertEqual(html.count('data-numero="F-8"'), 1)
 
     def test_dashboard_no_identificadas_separadas_de_pendientes(self):
-        pendiente = factura("a", "F-1", estado="Clasificado - revisar", motivo="Fecha por verificar")
+        pendiente = factura("a", "F-1", estado="Clasificado - revisar", motivo="Fecha por verificar", tabla_completa_detalle=False)
         no_identificada = factura("b", "F-2", estado="Pendiente", emisor_nif="")
         with TemporaryDirectory() as carpeta:
             html = generar_informe_html(Path(carpeta), [pendiente, no_identificada], {}).read_text()
@@ -269,7 +269,7 @@ class TestVersiones(TestCase):
             self.assertIn('value="No identificada">No identificadas', html)
             self.assertIn('data-categoria="pendiente"', html)
         self.assertEqual(estado_visible(dict(fila, sharepoint_url=BASE+"02.%20Pendientes%20Revision/a.pdf"))[0], "No identificada")
-        self.assertEqual(estado_visible(dict(fila, emisor_nif="B88117940"))[0], "Incidencia")
+        self.assertEqual(estado_visible(dict(fila, emisor_nif="B88117940"))[0], "Clasificado")
 
     def test_mueve_copia_equivalente_sin_borrar_o_subir(self):
         with TemporaryDirectory() as carpeta:

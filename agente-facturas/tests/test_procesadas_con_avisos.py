@@ -13,7 +13,7 @@ class ProcesadasConAvisos(TestCase):
         self.assertEqual(estado_y_carpeta(fila)[2], PROCESADAS)
         with TemporaryDirectory() as carpeta:
             html = generar_informe_html(Path(carpeta), [fila], {}).read_text()
-        self.assertIn("Procesado · revisar", html)
+        self.assertIn('data-estado="Clasificado"', html)
         self.assertIn("Por corroborar", html)
 
     def test_importes_o_detalle_incompletos_siguen_pendientes(self):

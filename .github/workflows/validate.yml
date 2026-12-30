@@ -45,6 +45,7 @@ jobs:
       - run: npm run test:operator-order-images
       - run: npm run test:settings-menu
       - run: npm run test:agent-status
+      - run: npm run test:agents-sections
       - run: npm run test:customer-access-delivery
       - run: npm run test:customer-order-emails
       - run: npm run test:order-email

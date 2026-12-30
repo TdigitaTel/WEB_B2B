@@ -40,7 +40,9 @@
      const r=await fetch('/guardar',{method:'POST',headers:{Accept:'application/json'},body:new URLSearchParams({campo:'corroborar_bu',valor,sha:b.dataset.shaBu,firma:b.dataset.firma,token:token.value})});
      const data=await r.json();
      if(!r.ok||!data.ok)throw Error(data.mensaje||'Recarga el informe.');
-     location.assign(data.url);
+     const destino=new URL(data.url,location.origin);
+     if(new URLSearchParams(location.search).get('vista')==='corroborar')destino.searchParams.set('vista','corroborar');
+     location.assign(destino.href);
     }catch(e){error.textContent=e.message;modal.querySelectorAll('button').forEach(x=>x.disabled=false);}
    }
    modal.showModal();

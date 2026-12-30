@@ -95,7 +95,8 @@ def propuesta(fila, campo):
     if fila.get(campo) not in ("", None):
         return str(fila[campo])
     if campo == "cantidad":
-        return str(fila.get("cantidad_propuesta") or "")
+        valor = fila.get("cantidad_propuesta")
+        return "" if valor is None else str(valor)
     if campo == "pedido_bermudez_impreso":
         return str(fila.get("pedido_propuesto") or "")
     for candidato in str(fila.get("observacion_visual") or "").split(" | "):
@@ -313,7 +314,15 @@ def huellas_pendientes_sync(db, filas, resumen, hasta_id=None):
     if hasta_id is not None:
         sql += " AND id<=?"
         parametros = (marca, hasta_id)
-    return {h for (h,) in db.execute(sql, parametros).fetchall() if h in huellas}
+    pendientes = {h for (h,) in db.execute(sql, parametros).fetchall() if h in huellas}
+    # Una nueva regla puede cambiar el destino sin una edición humana. También
+    # debe trasladarse el PDF cuya última ubicación conocida ya no coincide.
+    from .destinos_sharepoint import CARPETAS_ESTADO, estado_y_carpeta
+    for fila in aplicar_revisiones(db, filas, hasta_id=hasta_id):
+        ubicacion = fila.get("estado_sharepoint")
+        if fila.get("sha256") and ubicacion in CARPETAS_ESTADO and ubicacion != estado_y_carpeta(fila)[2]:
+            pendientes.add(fila["sha256"])
+    return pendientes
 
 
 def aplicar_tipo_comercial(fila, tipo):
@@ -442,6 +451,35 @@ def aplicar_revisiones(db, filas, hasta_id=None):
             aplicar_tipo_comercial(fila, cab["clasificacion_manual"][0])
         elif "clasificacion_manual" in cab:
             fila["clasificacion_manual"] = "automatica"
+        # La vista operativa usa los valores propuestos sin registrarlos como
+        # aceptación humana. Los avisos se conservan campo por campo.
+        if hasta_id is None:
+            from .destinos_sharepoint import plan_proveedor, vista_provisional, PROCESADAS
+            from .corroborar_bu import candidatos
+            destino = plan_proveedor(fila)
+            if destino and destino.estado == PROCESADAS:
+                avisos = set(candidatos(fila))
+                vista = vista_provisional(fila)
+                for campo in ("emisor_nif", "destinatario_nif", "emisor_nombre", "destinatario_nombre",
+                              "numero_documento", "fecha_documento", "base_imponible", "iva", "importe_total"):
+                    if fila.get(campo) in (None, "") and vista.get(campo) not in (None, ""):
+                        fila[campo] = normalizar_cambio(campo, vista[campo])
+                        avisos.add(campo)
+                for linea, linea_vista in zip(fila.get("lineas_materiales") or [], vista.get("lineas_materiales") or [], strict=True):
+                    avisos_linea = set(candidatos(linea, True))
+                    for campo in ("referencia_material", "descripcion_material", "cantidad", "unidad", "referencia_albaran", "pedido_cliente_linea"):
+                        if linea.get(campo) in (None, "") and linea_vista.get(campo) not in (None, ""):
+                            linea[campo] = linea_vista[campo]
+                            avisos_linea.add(campo)
+                    linea["campos_provisionales_linea"] = " | ".join(sorted(avisos_linea))
+                if fila.get("clasificacion") in (None, "", "pendiente") and vista.get("clasificacion"):
+                    fila["clasificacion"] = vista["clasificacion"]
+                    fila["tipo_documento"] = vista.get("tipo_documento", fila.get("tipo_documento"))
+                    avisos.add("clasificacion_manual")
+                if vista.get("validacion_importes") == "Cuadra (provisional)":
+                    fila["validacion_importes"] = vista["validacion_importes"]
+                fila["estado"] = "Clasificado"
+                fila["campos_provisionales"] = " | ".join(sorted(avisos))
     return relacionar_versiones(consolidar_nombres(resultado))
 
 

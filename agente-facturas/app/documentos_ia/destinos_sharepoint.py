@@ -76,30 +76,35 @@ def pdf_archivado(fila, salida):
     return huella, archivo
 
 
-def plan_proveedor(fila):
-    """Selecciona la carpeta de estado sin publicar PDF ajenos a la finalidad.
-
-    01: proveedor y receptor confirmados, número/fecha y estado correctos.
-    02: identidad fiscal confirmada, pero quedan datos o materiales por revisar.
-    04: posible factura/albarán recibido por BU, sin identidad completa.
-    03: el duplicado solo deja procedencia en PostgreSQL; no se copia otro PDF.
-    """
+def vista_provisional(fila):
+    """Usa propuestas para operar sin registrarlas como revisión humana."""
     original = fila
     clase = fila.get("clasificacion")
-    estado = estado_documento_informe(fila)[0]
-    if estado == "Duplicado" or clase in ("factura_propia", "albaran_propio", "otro"):
-        return None
-
     candidatos = candidatos_visuales(fila)
     # Las propuestas se usan solo como datos provisionales de archivo. No se
     # escriben en la extracción ni se registran como revisión humana.
     if not str(fila.get("origen_analisis") or "").startswith(("Error API", "Sin análisis")):
         vista = dict(fila)
-        from .revisiones import propuesta
+        from .revisiones import propuesta, normalizar_cambio
         for campo in ("emisor_nif", "destinatario_nif", "emisor_nombre", "destinatario_nombre",
                       "numero_documento", "fecha_documento", "base_imponible", "iva", "importe_total"):
             if vista.get(campo) in (None, "") and propuesta(fila, campo):
-                vista[campo] = propuesta(fila, campo)
+                try:
+                    vista[campo] = normalizar_cambio(campo, propuesta(fila, campo))
+                except ValueError:
+                    pass
+        lineas = []
+        for original_linea in fila.get("lineas_materiales") or []:
+            linea = dict(original_linea)
+            for campo in ("referencia_material", "descripcion_material", "cantidad", "unidad", "referencia_albaran", "pedido_cliente_linea"):
+                if linea.get(campo) in (None, "") and propuesta(original_linea, campo):
+                    try:
+                        linea[campo] = normalizar_cambio(campo, propuesta(original_linea, campo))
+                    except ValueError:
+                        pass
+            lineas.append(linea)
+        if lineas != (fila.get("lineas_materiales") or []):
+            vista["lineas_materiales"] = lineas
         if vista.get("tipo_documento") not in TIPOS_DOCUMENTO and candidatos.get("tipo_documento") in TIPOS_DOCUMENTO:
             vista["tipo_documento"] = candidatos["tipo_documento"]
         if (clase in (None, "", "pendiente") and vista.get("tipo_documento") in ("factura", "factura_rectificativa", "albaran")
@@ -117,9 +122,20 @@ def plan_proveedor(fila):
                         vista["validacion_importes"] = "Cuadra (provisional)"
                 except InvalidOperation:
                     pass
-            fila = vista
-            clase = fila.get("clasificacion")
-            estado = estado_documento_informe(fila)[0]
+            return vista
+    return original
+
+
+def plan_proveedor(fila):
+    """Selecciona la carpeta de estado del PDF sin cambiar la extracción."""
+    clase = fila.get("clasificacion")
+    estado = estado_documento_informe(fila)[0]
+    if estado == "Duplicado" or clase in ("factura_propia", "albaran_propio", "otro"):
+        return None
+    candidatos = candidatos_visuales(fila)
+    fila = vista_provisional(fila)
+    clase = fila.get("clasificacion")
+    estado = estado_documento_informe(fila)[0]
     tipo = (TIPOS_PROVEEDOR.get(clase) or TIPOS_DOCUMENTO.get(fila.get("tipo_documento"))
             or TIPOS_DOCUMENTO.get(candidatos.get("tipo_documento")))
     if not tipo:

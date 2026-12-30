@@ -87,14 +87,14 @@ def enlace_pdf_informe(salida: Path, ruta: object) -> str:
 
 def estado_visible(fila):
     """Usa la misma política documental que la sincronización remota."""
-    from .destinos_sharepoint import estado_y_carpeta
+    from .destinos_sharepoint import estado_y_carpeta, plan_proveedor, PROCESADAS
     if not (fila.get("repositorio_consolidado") or os.getenv("BU_BUZON") == "consolidado" or fila.get("estado_sharepoint") or fila.get("sharepoint_url")):
         estado, motivo = estado_documento_informe(fila)
+        plan = plan_proveedor(fila)
+        if plan and plan.estado == PROCESADAS:
+            return "Clasificado", motivo
         return estado_operativo(estado), motivo
     estado, motivo, carpeta = estado_y_carpeta(fila)
-    from .destinos_sharepoint import PROCESADAS
-    if carpeta == PROCESADAS and estado_documento_informe(fila)[0] in ("Pendiente", "Revisar"):
-        return INCIDENCIA, motivo
     return estado, motivo
 
 
@@ -433,9 +433,7 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
             tabla.append(cabecera)
         clase = str(fila.get("clasificacion") or "pendiente")
         estado, motivo_atencion = estado_visible(fila)
-        from .destinos_sharepoint import plan_proveedor, PROCESADAS
-        plan = plan_proveedor(fila) if estado == INCIDENCIA else None
-        etiqueta_fila = "Procesado · revisar" if plan and plan.estado == PROCESADAS else etiqueta_estado(estado)
+        etiqueta_fila = etiqueta_estado(estado)
         tipo = nombres.get(clase, "Sin identificar")
         from .partes_bu import ETIQUETA
         if clase=="otro" and fila.get("tipo_documento")=="factura_terceros":
@@ -448,6 +446,9 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
         atributo_oculto = " hidden"
         archivo = Path(str(fila.get("archivo_original") or "Sin nombre")).name
         numero = fila.get("numero_documento") or archivo
+        pendientes_bu = candidatos_bu(fila)
+        numero_visual = (rojo(pendientes_bu, "numero_documento", f'<strong>{h(numero)}</strong>')
+                         if fila.get("numero_documento") else f'<strong>{h(numero)}</strong>')
         pdf = html_enlaces_pdf(salida, fila)
         versiones = [por_sha[sha] for sha in dict.fromkeys(
             p.get("sha256") for p in fila.get("versiones_pdf", [])) if sha in por_sha]
@@ -540,10 +541,10 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
         if lineas or len(versiones) > 1 or (editable(fila) and permite_modificar(fila)):
             numero_html = (f'<button type="button" class="abrir-detalle" aria-expanded="false" '
                            f'aria-controls="materiales-{indice}" title="Abrir detalle de {h(numero)}">'
-                           f'<span class="flecha" aria-hidden="true">▸</span> <strong>{h(numero)}</strong></button>')
+                           f'<span class="flecha" aria-hidden="true">▸</span> {numero_visual}</button>')
             atributo_detalle = f' class="documento-expandible" data-detalle="materiales-{indice}"'
         else:
-            numero_html = f'<strong>{h(numero)}</strong>'
+            numero_html = numero_visual
             atributo_detalle = ""
 
         if tipo!=ETIQUETA and (lineas or str(tipo).casefold().startswith(("factura","albar")) or editable(fila)):
@@ -566,7 +567,6 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
             revision_manual = boton_modificar(f"editar-cabecera-{indice}", "Modificar datos del documento", requiere_atencion)
         elif huella in originales_editables:
             revision_manual = boton_modificar(f"editar-cabecera-{originales_editables[huella]}", "Modificar documento original")
-        pendientes_bu=candidatos_bu(fila)
         sin_pedido = pedido_sin_confirmar(fila)
         tipos_revision = set()
         if sin_pedido or "pedido_bermudez_impreso" in pendientes_bu:
@@ -575,11 +575,16 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
             tipos_revision.add("Proveedor o destinatario")
         if any(c in pendientes_bu for c in ("base_imponible", "iva", "importe_total")) or (fila.get("validacion_importes") or "").startswith(("Revisar", "Importes incompletos")):
             tipos_revision.add("Importes e impuestos")
-        if any(l.get("estado_linea") == "Revisar" for l in (fila.get("lineas_materiales") or [])) or fila.get("estado_detalle") == "Revisar detalle":
+        if any(l.get("estado_linea") == "Revisar" or candidatos_bu(l, True) for l in (fila.get("lineas_materiales") or [])) or fila.get("estado_detalle") == "Revisar detalle":
             tipos_revision.add("Detalle de materiales")
-        if requiere_atencion and not tipos_revision:
+        if any(estado_visible(v)[0] == "Clasificado" and (candidatos_bu(v) or pedido_sin_confirmar(v) or
+               any(candidatos_bu(l, True) for l in (v.get("lineas_materiales") or []))) for v in versiones):
+            if not tipos_revision:
+                tipos_revision.add("Datos por corroborar en otra versión")
+        if (requiere_atencion or pendientes_bu) and not tipos_revision:
             tipos_revision.add("Otros datos por revisar")
-        for categoria_revision in sorted(tipos_revision):
+        por_corroborar = estado == "Clasificado" and bool(tipos_revision)
+        for categoria_revision in sorted(tipos_revision if por_corroborar else ()):
             revisiones_por_tipo[categoria_revision].append(
                 f'<li><a class="ir-incidencia" href="#documento-{indice}" data-documento="documento-{indice}" '
                 f'data-estado-atencion="{h(estado)}">{h(tipo)} {h(numero)} · {h(fila.get("emisor_nombre") or "Proveedor sin identificar")}</a></li>'
@@ -613,7 +618,7 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
         if sin_pedido:
             pedido_html = ('<span class="dato-propuesto" style="color:#ad1824">Pedido no localizado · revisar</span>'
                            '<small>En Modificar, indica el número o confirma que no aparece dejando el campo vacío.</small>')
-        if "numero_documento" in pendientes_bu:
+        if "numero_documento" in pendientes_bu and not fila.get("numero_documento"):
             numero_html+=rojo(pendientes_bu,"numero_documento","")
         fechas_pdf = [{"procesado": dia_procesamiento(v.get("fecha_procesamiento")),
                        "correo": v.get("fechas_correo", [])}
@@ -627,6 +632,7 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
             pdf += "<details><summary>Ver respaldo</summary>"+rutas+"</details>"
         tabla.append(
             f'<tr id="documento-{indice}" data-estado="{h(estado)}" data-tipo="{h(clase)}" '
+            f'data-corroborar="{str(por_corroborar).lower()}" '
             f'data-fechas-pdf="{h(json.dumps(fechas_pdf))}" data-estados-pdf="{estados_pdf_attr}" data-atencion="{str(requiere_atencion).lower()}" data-archivo="{h(archivo)}" data-sha="{h(huella)}" '
             f'data-versiones="{h(" ".join(v["sha256"] for v in versiones))}" data-grupo="{grupo_id}" data-numero="{h(fila.get("numero_documento") or "")}" data-categoria="{h(categoria)}" data-proveedor="{h(proveedor_id)}" data-pedidos="{h(referencias_consulta)}"{atributo_detalle}{atributo_oculto}>'
             f'<td class="numero-documento" title="{h(archivo)}">{numero_html}'

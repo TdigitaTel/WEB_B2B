@@ -251,3 +251,15 @@ assert(!filas[2].hidden);
 assert.equal(elementos['procesado-desde'].value, '');
 assert.equal(contador.textContent, '1 de 6 documentos coincidentes · 2 PDF del estado seleccionado');
 console.log('Pendientes globales: 1 documento y 2 PDF, sin limitar por fechas: OK');
+
+// La sección de corroboración muestra solo procesados con avisos.
+buscar.value = buscarNumero.value = buscarPedido.value = proveedor.value = estado.value = '';
+filas.forEach(f => { f.dataset.corroborar = 'false'; });
+filas[0].dataset.corroborar = 'true';
+documento.querySelector = () => null;
+const vista = vm.createContext({document: documento, window:{location:{search:'?vista=corroborar',hash:''}}, URLSearchParams});
+vm.runInContext(fs.readFileSync(rutaScript, 'utf8'), vista);
+assert.equal(contador.textContent, '1 de 6 documentos coincidentes');
+assert.equal(filas[0].hidden, false);
+assert(filas.slice(1).every(f => f.hidden));
+console.log('Sección de procesados por corroborar: OK');

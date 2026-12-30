@@ -27,6 +27,7 @@ incluirSinFecha?.addEventListener('change', () => filtrar());
 document.getElementById('todas-fechas')?.addEventListener('click', () => { quitarFechas(); filtrar(); });
 const casillas = [...document.querySelectorAll('.filtro-documento')];
 const filas = [...document.querySelectorAll('#filas tr[data-estado]')];
+const vistaCorroborar = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('vista') === 'corroborar';
 
 // Los grupos se mantienen plegados hasta que el usuario los abra o busque.
 const grupos = [...document.querySelectorAll('#filas .grupo-proveedor')];
@@ -91,7 +92,7 @@ function filtrar(abrirCoincidencias = true) {
     const numero = normalizar(buscarNumero.value.trim());
     const consultaPedido = normalizarPedido(buscarPedido.value);
     const categorias = categoriasSeleccionadas();
-    const busquedaActiva = Boolean(consulta || numero || consultaPedido || estado.value || proveedor.value);
+    const busquedaActiva = Boolean(vistaCorroborar || consulta || numero || consultaPedido || estado.value || proveedor.value);
     const coincidencias = new Map(grupos.map(g => [g.dataset.grupo, []]));
     let visibles = 0;
     let pdfVisibles = 0;
@@ -105,6 +106,7 @@ function filtrar(abrirCoincidencias = true) {
             texto = fila.textContent + ' ' + (fila.dataset.archivo || '') + textoDetalle;
         }
         const coincide = (!consulta || normalizar(texto).includes(consulta))
+            && (!vistaCorroborar || fila.dataset.corroborar === 'true')
             && (!numero || normalizar(fila.dataset.numero || '').includes(numero))
             && categorias.has(fila.dataset.categoria)
             && pdfPorEstado(fila, estado.value) > 0
@@ -257,6 +259,14 @@ if (contenedorTabla) {
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(ajustarAncho).observe(contenedorTabla);
 }
 
+if (vistaCorroborar) {
+    quitarFechas();
+    for (const casilla of casillas) casilla.checked = true;
+    const listado = document.getElementById('revisiones-tipificadas');
+    if (listado) listado.open = true;
+    const encabezado = document.querySelector('h1');
+    if (encabezado) encabezado.textContent = 'Procesados por corroborar';
+}
 // Mantiene el contador y la vista sincronizados con las casillas al abrir.
 filtrar();
 

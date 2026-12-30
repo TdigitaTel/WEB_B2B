@@ -161,7 +161,7 @@ class TestServidorLocal(TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM revisiones_manuales").fetchone()[0], 1)
             db.close()
 
-    def test_guardar_no_usa_graph_y_boton_sync_en_segundo_plano(self):
+    def test_guardar_sincroniza_en_segundo_plano_y_no_pierde_ediciones(self):
         from unittest.mock import MagicMock
         from urllib.parse import urlencode
         from threading import Event
@@ -206,20 +206,18 @@ class TestServidorLocal(TestCase):
                                  "campo":"numero_documento","valor":"F21"}
                         self.assertEqual(enviar("/guardar",datos)[0],200)
                         guardar.assert_called_once()
-                        sincronizar.assert_not_called()
-                        self.assertEqual(enviar("/sincronizar",{"token":servidor.TOKEN})[0],202)
                         self.assertTrue(iniciado.wait(2))
                         self.assertTrue(enviar("/estado-sincronizacion")[1]["en_curso"])
                         self.assertFalse(terminar.is_set())
                         self.assertEqual(enviar("/guardar",dict(datos,valor="F22"))[0],200)
                         self.assertEqual(guardar.call_count,2)
-                        self.assertEqual(enviar("/sincronizar",{"token":servidor.TOKEN})[1]["iniciada"],False)
                         sincronizar.assert_called_once_with(db,raiz)
                         terminar.set()
                         limite = monotonic()+3
                         while enviar("/estado-sincronizacion")[1]["en_curso"] and monotonic()<limite:
                             sleep(.02)
                         self.assertFalse(enviar("/estado-sincronizacion")[1]["en_curso"])
+                        self.assertEqual(sincronizar.call_count,2)
                     finally:
                         terminar.set()
                         limite = monotonic()+3
