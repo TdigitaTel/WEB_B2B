@@ -12,6 +12,8 @@ MAX_BODY = 1_000_000
 
 def clean_text(value):
     text = str(value)
+    if settings.exit_api_key:
+        text = text.replace(settings.exit_api_key, '[OCULTO]')
     password = settings.exit_api_password
     if password:
         text = text.replace(password, '[OCULTO]')

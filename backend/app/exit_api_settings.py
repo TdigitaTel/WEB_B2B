@@ -37,12 +37,12 @@ def require_exit_api_manager(user: User = Depends(require_roles('ADMIN', 'OPERAD
 
 @router.get('')
 def read(user: User = Depends(require_roles('ADMIN', 'OPERADOR_TIENDA')), db=Depends(get_db)):
-    return {'enabled': api_enabled(db), 'credentials_configured': bool(settings.exit_api_username and settings.exit_api_password), 'can_manage': can_manage_exit_api(user, db), 'can_view_logs': can_manage_exit_api(user, db)}
+    return {'enabled': api_enabled(db), 'credentials_configured': bool(settings.exit_api_client_id > 0 and settings.exit_api_key and settings.exit_api_username and settings.exit_api_password), 'can_manage': can_manage_exit_api(user, db), 'can_view_logs': can_manage_exit_api(user, db)}
 
 
 @router.put('')
 def save(data: Input, user: User = Depends(require_exit_api_manager), db=Depends(get_db)):
-    if data.enabled and not (settings.exit_api_url and settings.exit_api_username and settings.exit_api_password):
+    if data.enabled and not (settings.exit_api_url and settings.exit_api_client_id > 0 and settings.exit_api_key and settings.exit_api_username and settings.exit_api_password):
         raise HTTPException(422, 'Configura primero las credenciales de la API EXIT en el servidor')
     row = db.get(ExitApiSettings, 1)
     if row is None:
@@ -51,7 +51,7 @@ def save(data: Input, user: User = Depends(require_exit_api_manager), db=Depends
     row.enabled = data.enabled
     audit(db, user, 'EXIT_API_SETTINGS_CHANGED', 'EXIT_API_SETTINGS', '1', {'enabled': data.enabled})
     db.commit()
-    return {'enabled': row.enabled, 'credentials_configured': bool(settings.exit_api_username and settings.exit_api_password), 'can_manage': can_manage_exit_api(user, db), 'can_view_logs': can_manage_exit_api(user, db)}
+    return {'enabled': row.enabled, 'credentials_configured': bool(settings.exit_api_client_id > 0 and settings.exit_api_key and settings.exit_api_username and settings.exit_api_password), 'can_manage': can_manage_exit_api(user, db), 'can_view_logs': can_manage_exit_api(user, db)}
 
 
 @router.get('/calls')

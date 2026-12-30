@@ -2,51 +2,73 @@ from decimal import Decimal
 from datetime import date
 import httpx
 import pytest
-from app.exit_api_client import ExitApiRejected,ExitApiUncertain,create_order,order_payload
+from app.exit_api_client import ExitApiRejected, ExitApiUncertain, create_order, order_payload
 
 
-def test_payload_preserves_codes_rejects_fraction_and_no_empty_order():
-    assert order_payload(' 001 ',[{'sku':'00042','quantity':Decimal('2.000')}],delivery_date=date(2026,12,10),delegation='00')=={'codigoCliente':'001','idDelegacion':'00','EX_CreadoPideFacil':'Pedido B2B','observaciones':'','lineas':[{'codigoArticulo':'00042','unidades':2}],'fechaEntrega':'2026-12-10T00:00:00'}
-    assert order_payload('1',[{'sku':'1','quantity':Decimal('2.5')}],delegation='01')['lineas'][0]['unidades']==2.5
-    with pytest.raises(ValueError,match='precisión'):order_payload('1',[{'sku':'1','quantity':Decimal('0.1234567890123456789')}],delegation='01')
-    with pytest.raises(ValueError):order_payload('1',[],delegation='01')
+def payload():
+    return order_payload(' 001 ',[{'sku':'00042','quantity':Decimal('2.5')}],notes='Delegación solicitada: 00',delivery_date=date(2026,12,10),delegation='00',series='AL')
 
 
-def test_create_uses_https_basic_auth_and_reads_full_identity():
-    def respond(request):
-        assert str(request.url)=='https://websuite.bermudezulloa.es:9443/ExitAPI/api/Pedido'
-        assert request.headers['authorization'].startswith('Basic ')
-        return httpx.Response(200,json={'ejercicio':2026,'serie':'PV','pedido':123})
-    identity=create_order('https://websuite.bermudezulloa.es:9443/ExitAPI','API','private',{'lineas':[1]},transport=httpx.MockTransport(respond))
-    assert (identity.year,identity.series,identity.number)==(2026,'PV',123)
+def test_payload_preserves_series_decimals_and_local_delegation():
+    result=payload()
+    assert result['CodigoCliente']=='001' and result['SeriePedido']=='AL'
+    assert result['Lineas']==[{'CodigoArticulo':'00042','Unidades':2.5}]
+    assert result['FechaEntrega']=='2026-12-10T00:00:00'
+    assert 'Delegación solicitada: 00' in result['Observaciones']
+    assert 'idDelegacion' not in result
+    with pytest.raises(ValueError,match='precisión'):
+        order_payload('1',[{'sku':'1','quantity':Decimal('0.1234567890123456789')}],delegation='01',series='AL')
+    with pytest.raises(ValueError): order_payload('1',[],delegation='01',series='AL')
 
 
-@pytest.mark.parametrize('status,body,error',[(200,{'ejercicio':0,'serie':'','pedido':0},ExitApiRejected),(401,{},ExitApiRejected),(500,{},ExitApiUncertain),(200,{'pedido':123},ExitApiUncertain),(302,{},ExitApiUncertain)])
-def test_no_retry_or_false_success(status,body,error):
+def send(handler):
+    return create_order('https://example.test','API','pass',payload(),client_id=12,api_key='key',transport=httpx.MockTransport(handler))
+
+
+def test_token_then_order_and_identity():
     calls=[]
-    def respond(request):calls.append(request);return httpx.Response(status,json=body)
-    with pytest.raises(error):create_order('https://example.test/ExitAPI','API','private',{},transport=httpx.MockTransport(respond))
-    assert len(calls)==1
-
-
-def test_timeout_is_uncertain_not_retried():
-    calls=[]
-    def timeout(request):calls.append(request);raise httpx.ReadTimeout('timeout',request=request)
-    with pytest.raises(ExitApiUncertain):create_order('https://example.test','API','private',{},transport=httpx.MockTransport(timeout))
-    assert len(calls)==1
-
-
-def test_decimal_is_sent_as_json_number_with_dot():
     def respond(request):
-        assert b'"unidades":2.5' in request.content
-        assert b'"idDelegacion":"00"' in request.content
-        assert b'"EX_CreadoPideFacil":"Pedido B2B"' in request.content
-        return httpx.Response(200,json={'ejercicio':2026,'serie':'PV','pedido':123})
-    payload=order_payload('001',[{'sku':'TUBO','quantity':Decimal('2.500')}],delegation='00')
-    create_order('https://example.test/ExitAPI','API','private',payload,transport=httpx.MockTransport(respond))
+        calls.append(request)
+        if request.url.path=='/api/Token':
+            assert b'"clientId":12' in request.content and b'"apiKey":"key"' in request.content
+            return httpx.Response(200,json={'access_token':'token-test'})
+        assert request.url.path=='/api/PedV' and request.headers['authorization']=='Bearer token-test'
+        return httpx.Response(201,json={'documento':{'EjercicioPedido':2026,'SeriePedido':'AL','NumeroPedido':123,'Lineas':[{'CodigoArticulo':'00042','Unidades':2.5}]},'observaciones':'Pedido de venta creado correctamente.'})
+    identity=send(respond)
+    assert (identity.year,identity.series,identity.number,identity.needs_review)==(2026,'AL',123,False)
+    assert len(calls)==2
 
 
-def test_delegation_must_be_present_and_zeros_preserved():
-    items=[{'sku':'TUBO','quantity':Decimal('1')}]
-    assert order_payload('001',items,delegation=' 05 ')['idDelegacion']=='05'
-    with pytest.raises(ValueError,match='delegación'):order_payload('001',items,delegation=' ')
+def test_partial_creation_is_kept_for_review():
+    def respond(request):
+        if request.url.path=='/api/Token':return httpx.Response(200,json={'access_token':'token'})
+        return httpx.Response(201,json={'documento':{'EjercicioPedido':2026,'SeriePedido':'AL','NumeroPedido':123,'Lineas':[]},'observaciones':'Error en línea'})
+    result=send(respond)
+    assert result.number==123 and result.needs_review
+
+
+def test_auth_failure_does_not_send_order():
+    calls=[]
+    def respond(request):calls.append(request.url.path);return httpx.Response(401,json={'Error':'No autorizado'})
+    with pytest.raises(ExitApiRejected):send(respond)
+    assert calls==['/api/Token']
+
+
+@pytest.mark.parametrize('status,error',[(400,ExitApiRejected),(422,ExitApiRejected),(500,ExitApiUncertain),(302,ExitApiUncertain)])
+def test_order_response_cannot_trigger_retry(status,error):
+    calls=[]
+    def respond(request):
+        calls.append(request.url.path)
+        return httpx.Response(200,json={'access_token':'token'}) if request.url.path=='/api/Token' else httpx.Response(status,json={})
+    with pytest.raises(error):send(respond)
+    assert calls==['/api/Token','/api/PedV']
+
+
+def test_timeout_after_send_is_uncertain():
+    calls=[]
+    def respond(request):
+        calls.append(request.url.path)
+        if request.url.path=='/api/Token':return httpx.Response(200,json={'access_token':'token'})
+        raise httpx.ReadTimeout('timeout',request=request)
+    with pytest.raises(ExitApiUncertain):send(respond)
+    assert calls==['/api/Token','/api/PedV']

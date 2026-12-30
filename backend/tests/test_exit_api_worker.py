@@ -12,6 +12,13 @@ from app import exit_order_worker as worker
 
 bootstrap()
 
+@pytest.fixture(autouse=True)
+def nueva_api_configurada(monkeypatch):
+    monkeypatch.setattr(settings, 'exit_api_client_id', 12)
+    monkeypatch.setattr(settings, 'exit_api_key', 'test-api-key')
+    monkeypatch.setattr(worker, 'resolve_active_series', lambda db, company, delegation: {'series_code':'AL'})
+
+
 def make_order(number, quantity=2):
     with SessionLocal() as db:
         user = db.scalar(select(User).where(User.role == 'CLIENTE_ADMIN'))
@@ -55,7 +62,7 @@ def test_decimal_quantity_is_sent_without_changing_value(monkeypatch):
     oid=make_order('WEB-API-DECIMAL', Decimal('1.5'))
     with SessionLocal() as db:
         assert worker.process_one(db)
-        assert sent[0]['lineas'][0]['unidades'] == 1.5
+        assert sent[0]['Lineas'][0]['Unidades'] == 1.5
         assert event_for(db,oid).sync_status == SyncStatus.error
 
 def test_verified_order_is_bound_and_lines_reconciled(monkeypatch):
@@ -110,9 +117,10 @@ def test_api_response_is_saved_and_credentials_removed(monkeypatch):
     from app.exit_api_client import create_order
     monkeypatch.setattr(settings, 'exit_api_password', 'secret-test-42')
     def respond(request):
-        assert request.headers.get('authorization', '').startswith('Basic ')
-        return httpx.Response(200, json={'ejercicio':2026,'serie':'AL','pedido':892,
-                                         'token':'very-private-token','message':'secret-test-42'})
+        if request.url.path.endswith('/api/Token'):
+            return httpx.Response(200,json={'access_token':'very-private-token'})
+        assert request.headers.get('authorization', '') == 'Bearer very-private-token'
+        return httpx.Response(201, json={'documento':{'EjercicioPedido':2026,'SeriePedido':'AL','NumeroPedido':892,'Lineas':[{'CodigoArticulo':'00042','Unidades':2}]}, 'observaciones':'Pedido de venta creado correctamente.', 'token':'very-private-token','message':'secret-test-42'})
     monkeypatch.setattr(worker, 'create_order', lambda *args, **kwargs: create_order(*args, transport=httpx.MockTransport(respond), **kwargs))
     monkeypatch.setattr(worker, 'fetch_exit_orders_live', lambda *args, **kwargs: [])
     oid=make_order('WEB-API-LOG')
@@ -121,11 +129,11 @@ def test_api_response_is_saved_and_credentials_removed(monkeypatch):
         order=db.scalar(select(Order).where(Order.public_id==oid))
         call=db.scalar(select(ExitApiCallLog).where(ExitApiCallLog.order_id==order.id))
         assert call.method=='POST' and call.order_number==order.order_number
-        assert call.request_body['codigoCliente']=='CLI00001'
-        assert call.request_body['idDelegacion']=='ALM'
+        assert call.request_body['CodigoCliente']=='CLI00001'
+        assert call.request_body['SeriePedido']=='AL' and 'Delegación solicitada: ALM' in call.request_body['Observaciones']
         assert call.request_body['EX_CreadoPideFacil']=='Pedido B2B'
-        assert call.request_body['lineas'][0]['codigoArticulo']=='00042'
-        assert call.response_status==200 and call.state=='RESPUESTA'
+        assert call.request_body['Lineas'][0]['CodigoArticulo']=='00042'
+        assert call.response_status==201 and call.state=='RESPUESTA'
         assert '892' in call.response_body
         assert 'secret-test-42' not in call.response_body and 'very-private-token' not in call.response_body
         assert call.response_at is not None
@@ -139,6 +147,7 @@ def test_api_timeout_is_saved_without_retry(monkeypatch):
     monkeypatch.setattr(settings, 'exit_api_password', 'secret-test-42')
     calls=[]
     def timeout(request):
+        if request.url.path.endswith('/api/Token'): return httpx.Response(200,json={'access_token':'token'})
         calls.append(1)
         raise httpx.ReadTimeout('network detail', request=request)
     monkeypatch.setattr(worker, 'create_order', lambda *args, **kwargs: create_order(*args, transport=httpx.MockTransport(timeout), **kwargs))
@@ -209,7 +218,7 @@ def test_api_rejection_records_response(monkeypatch):
         assert worker.process_one(db)
         order=db.scalar(select(Order).where(Order.public_id==oid))
         call=db.scalar(select(ExitApiCallLog).where(ExitApiCallLog.order_id==order.id))
-        assert call.response_status==401 and 'Credenciales incorrectas' in call.response_body
+        assert call.response_status==401 and 'token' in call.response_body
         assert order.estado_registro_exit=='BLOQUEADO' and event_for(db,oid).sync_status==SyncStatus.error
 
 def test_exit_delivery_date_uses_scheduled_then_local_calculated_then_today():
@@ -239,6 +248,37 @@ def test_outgoing_order_contains_calculated_delivery_date(monkeypatch):
         order.attention_deadline_at=datetime(2026,12,7,23,30,tzinfo=timezone.utc)
         db.commit()
         assert worker.process_one(db)
-        assert sent[0]['fechaEntrega']=='2026-12-08T00:00:00'
+        assert sent[0]['FechaEntrega']=='2026-12-08T00:00:00'
         call=db.scalar(select(ExitApiCallLog).where(ExitApiCallLog.order_id==order.id))
-        assert call.request_body['fechaEntrega']=='2026-12-08T00:00:00'
+        assert call.request_body['FechaEntrega']=='2026-12-08T00:00:00'
+
+
+def test_missing_series_never_sends_order(monkeypatch):
+    from fastapi import HTTPException
+    monkeypatch.setattr(settings, 'exit_api_password', 'test')
+    def missing(*args): raise HTTPException(404, 'No hay una serie PedV activa')
+    monkeypatch.setattr(worker, 'resolve_active_series', missing)
+    calls=[]
+    monkeypatch.setattr(worker, 'create_order', lambda *args, **kwargs: calls.append(1))
+    oid=make_order('WEB-API-SIN-SERIE')
+    with SessionLocal() as db:
+        assert worker.process_one(db)
+        assert 'serie PedV activa' in event_for(db,oid).last_error
+    assert not calls
+
+
+def test_partial_order_preserves_identity_without_resending(monkeypatch):
+    monkeypatch.setattr(settings, 'exit_api_password', 'test')
+    calls=[]
+    def partial(*args, **kwargs):
+        calls.append(1)
+        return ExitOrderIdentity(2026, 'AL', 987, needs_review=True)
+    monkeypatch.setattr(worker, 'create_order', partial)
+    oid=make_order('WEB-API-PARCIAL')
+    with SessionLocal() as db:
+        assert worker.process_one(db)
+        event=event_for(db,oid)
+        assert event.payload['exit_identity']=={'year':2026,'series':'AL','number':987}
+        assert event.sync_status==SyncStatus.error
+        assert not worker.process_one(db)
+    assert len(calls)==1
