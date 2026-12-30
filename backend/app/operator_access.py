@@ -11,7 +11,7 @@ from .config import settings
 from .db import get_db
 from .models import User, OperatorAccess, AuthSession, CustomerQrAccess, IncidentType
 from .exit_users import fetch_exit_users, fetch_exit_user
-from .operator_permissions import MODULES
+from .operator_permissions import MODULES, stored_permissions
 from .delegations import fetch_delegations
 
 router = APIRouter(prefix='/api/v1/store/operator-access', tags=['Accesos de usuarios'])
@@ -35,7 +35,12 @@ class AccessIn(BaseModel):
         legacy={'incident_create','incident_work','incident_approve'}
         if set(value) - set(MODULES) - legacy:
             raise ValueError('Opción de permisos desconocida')
-        return {key: value.get(key, False) for key in MODULES}
+        permisos = {key: value.get(key, False) for key in MODULES}
+        if 'incident_access' not in value:
+            permisos['incident_access'] = any(permisos[k] for k in ('incident_supervise', 'incident_config'))
+        if not permisos['incident_access']:
+            permisos['incident_supervise'] = permisos['incident_config'] = False
+        return permisos
 
 class PasswordIn(BaseModel):
     code: str = Field(min_length=1, max_length=200)
@@ -65,7 +70,7 @@ def linked(db, code):
 def user_payload(source, account=None, access=None):
     return {**source, 'configured': access is not None, 'enabled': bool(account and account.active), 'login': account.access_code or account.email if account else source['username'],
             'company_code': account.company_code if account else None, 'delegation_code': account.delegation_code if account else None,
-            'permissions': {key: access.permissions.get(key) is True for key in MODULES} if access else dict.fromkeys(MODULES, False),
+            'permissions': stored_permissions(access) if access else dict.fromkeys(MODULES, False),
             'delegation_ids': access.permissions.get('delegation_ids', []) if access else [],
             'incident_all_processes': access.permissions.get('incident_all_processes') is True if access else False,
             'incident_process_codes': access.permissions.get('incident_process_codes', []) if access else [],

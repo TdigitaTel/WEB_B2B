@@ -32,7 +32,7 @@ def setup(monkeypatch):
     accounts=[]
     with SessionLocal() as db:
         for model in (IncidentEmail,IncidentAttachment,IncidentEvent,LogisticsIncident,IncidentFlowChange,IncidentFlowVersion,IncidentType,IncidentSequence):db.execute(delete(model))
-        for prefix,delegation,permissions in [('creator','01',{}),('worker','01',{}),('other','02',{})]:
+        for prefix,delegation,permissions in [('creator','01',{'incident_access':True}),('worker','01',{'incident_access':True}),('other','02',{'incident_access':True})]:
             email=f'incident-{prefix}-{uuid4().hex[:8]}@example.test';account=User(email=email,full_name=prefix,role='OPERADOR_TIENDA',password_hash=hash_password('123456'),company_code=1,delegation_code=delegation)
             db.add(account);db.flush();db.add(OperatorAccess(user_id=account.id,exit_code='INC-'+str(account.id),permissions=permissions));accounts.append((account.id,email))
         db.commit()
@@ -189,7 +189,7 @@ def test_stage_required_files_and_transfer_origin_destination(setup):
     cfg['steps'][1]['scope']='DESTINATION';cfg['steps'][1]['general']=None;cfg['steps'][1]['delegations']={'1:02':{'user_id':accounts[2][0],'email':accounts[2][1]}};cfg['steps'][1]['files']='REQUIRED'
     response=admin.put(BASE+'/types/TRANSFER',json=saved);assert response.status_code==200,response.text
     with SessionLocal() as db:
-        access=db.get(OperatorAccess,accounts[0][0]);access.permissions={'delegation_ids':['1:02']};db.commit()
+        access=db.get(OperatorAccess,accounts[0][0]);access.permissions={'incident_access':True,'delegation_ids':['1:02']};db.commit()
     row=create(creator,'TRANSFER');current=action(creator,row,'SUBMIT').json()
     assert current['assignee_id']==accounts[1][0]
     current=action(worker,current).json();assert current['assignee_id']==accounts[2][0]
@@ -305,7 +305,7 @@ def test_management_is_scoped_to_configured_processes_and_can_be_revoked(setup):
         access=db.get(OperatorAccess,accounts[2][0]);access.permissions={'incident_supervise':True,'incident_all_processes':True,'delegation_ids':['1:01']};db.commit()
     assert other.get(BASE+'?box=ALL').json()['total']==2
     with SessionLocal() as db:
-        access=db.get(OperatorAccess,accounts[2][0]);access.permissions={'incident_supervise':False,'incident_all_processes':True,'delegation_ids':['1:01']};db.commit()
+        access=db.get(OperatorAccess,accounts[2][0]);access.permissions={'incident_access':True,'incident_supervise':False,'incident_all_processes':True,'delegation_ids':['1:01']};db.commit()
     assert other.get(BASE+'/'+inventory['id']).status_code==404
     assert other.get(BASE+'/'+row['id']).json()['can_work']  # Assignment still authorizes this case.
     assert not other.get(BASE+'/'+row['id']).json()['can_reassign']
@@ -385,7 +385,7 @@ def test_destination_requires_explicit_access_and_all_delegations_remains_explic
     configure(admin,accounts,'TRANSFER')
     assert creator.post(BASE,json=data('TRANSFER')).status_code==403
     with SessionLocal() as db:
-        access=db.get(OperatorAccess,accounts[0][0]);access.permissions={'all_delegations':True};db.commit()
+        access=db.get(OperatorAccess,accounts[0][0]);access.permissions={'incident_access':True,'all_delegations':True};db.commit()
     assert {row['id'] for row in creator.get(BASE+'/options').json()['destinations']}=={'1:00','1:01','1:02'}
     assert creator.post(BASE,json=data('TRANSFER')).status_code==201
 
@@ -918,3 +918,18 @@ def test_process_deletion_is_restricted_to_real_rpa_even_for_configurators(setup
     assert worker.delete(BASE+'/types/REPLENISHMENT',params={'revision':saved['revision']}).status_code==403
     assert not worker.get(BASE+'/options').json()['permissions']['incident_delete']
     assert rpa_config.delete(BASE+'/types/REPLENISHMENT',params={'revision':saved['revision']}).status_code==200
+
+
+def test_incident_access_must_be_granted_and_revocation_blocks_api(setup):
+    admin,(creator,worker,other),accounts=setup
+    with SessionLocal() as db:
+        access=db.get(OperatorAccess,accounts[1][0]);access.permissions={};db.commit()
+    assert worker.get(BASE+'/options').status_code==403
+    assert accounts[1][0] not in [user['id'] for user in admin.get(BASE+'/options').json()['users']]
+    with SessionLocal() as db:
+        access=db.get(OperatorAccess,accounts[1][0]);access.permissions={'incident_access':True};db.commit()
+    assert worker.get(BASE+'/options').status_code==200
+    assert accounts[1][0] in [user['id'] for user in admin.get(BASE+'/options').json()['users']]
+    with SessionLocal() as db:
+        access=db.get(OperatorAccess,accounts[1][0]);access.permissions={'incident_access':False,'incident_supervise':True};db.commit()
+    assert worker.get(BASE+'/options').status_code==403

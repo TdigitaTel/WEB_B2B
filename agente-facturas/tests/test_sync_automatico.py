@@ -7,8 +7,8 @@ from urllib.parse import urlencode
 from app.documentos_ia import servidor_revision as servidor
 
 
-class TestSyncAutomatico(TestCase):
-    def test_guardar_solicita_sincronizacion_sin_esperar_graph(self):
+class TestSyncManual(TestCase):
+    def test_guardar_no_inicia_sincronizacion(self):
         fila = {"sha256": "a" * 64, "estado": "Clasificado"}
         payload = urlencode({"token": servidor.TOKEN, "sha": fila["sha256"],
                              "campo": "numero_documento", "valor": "F21"}).encode()
@@ -30,22 +30,38 @@ class TestSyncAutomatico(TestCase):
              patch("app.documentos_ia.sincronizacion_sharepoint.bloqueo_repositorio", return_value=nullcontext()):
             request.do_POST()
             guardar.assert_called_once()
-            sincronizar.assert_called_once()
+            sincronizar.assert_not_called()
             self.assertEqual(request.responder_json.call_args.args[0], 200)
 
-    def test_guardado_durante_sync_encola_otra_pasada(self):
-        with patch.object(servidor, "SYNC_EN_CURSO", True), patch.object(servidor, "SYNC_REPETIR", False):
+    def test_no_crea_una_segunda_sincronizacion_en_curso(self):
+        with patch.object(servidor, "SYNC_EN_CURSO", True):
             self.assertFalse(servidor.solicitar_sincronizacion())
-            self.assertTrue(servidor.SYNC_REPETIR)
 
-    def test_al_terminar_se_inicia_la_pasada_pendiente(self):
+    def test_arranque_no_sincroniza_documentos_pendientes(self):
         db = MagicMock()
-        with patch.object(servidor, "SYNC_EN_CURSO", True), patch.object(servidor, "SYNC_REPETIR", True), \
-             patch.object(servidor, "preparar_cache", return_value=db), \
-             patch.object(servidor, "preparar_revisiones"), patch.object(servidor, "regenerar"), \
-             patch.object(servidor, "sincronizar_editor", return_value={"coincide": True}), \
-             patch.object(servidor, "solicitar_sincronizacion") as solicitar, \
-             patch("app.documentos_ia.sincronizacion_sharepoint.bloqueo_repositorio", return_value=nullcontext()):
-            servidor.trabajador_sincronizacion()
-            solicitar.assert_called_once()
-            self.assertFalse(servidor.SYNC_REPETIR)
+        db.execute.return_value.fetchone.return_value = (1,)
+        with patch.object(servidor, 'SALIDA', __import__('pathlib').Path('/private/tmp')), \
+             patch.object(servidor, 'preparar_cache', return_value=db), \
+             patch.object(servidor, 'preparar_revisiones'), \
+             patch.object(servidor, 'preparar_historial'), \
+             patch.object(servidor, 'importar_ultima_ronda'), \
+             patch.object(servidor, 'regenerar'), \
+             patch.object(servidor, 'Thread'), \
+             patch.object(servidor, 'ThreadingHTTPServer'), \
+             patch.object(servidor, 'solicitar_sincronizacion') as sincronizar, \
+             patch.dict('os.environ', {'BU_AGENT_WEB_MODE':'false'}):
+            servidor.main()
+            sincronizar.assert_not_called()
+
+    def test_informe_muestra_alerta_de_cambios_pendientes(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from app.documentos_ia.informes import generar_informe_html
+        with TemporaryDirectory() as directorio:
+            archivo = generar_informe_html(Path(directorio), [], {
+                'sincronizacion_sharepoint': {'coincide': False},
+                'cambios_sharepoint_pendientes': 2,
+            })
+            html = archivo.read_text(encoding='utf-8')
+            self.assertIn('Hay 2 documentos sin actualizar en SharePoint', html)
+            self.assertIn('role="alert"', html)

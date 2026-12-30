@@ -1,9 +1,9 @@
 """Alcance de delegaciones compartido por consultas, tareas y avisos."""
-from .operator_permissions import can_operate_delegation
+from .operator_permissions import can_operate_delegation,permissions_for
 
 
 def allows(user,db,reference):
-    if not reference:return False
+    if not reference or not permissions_for(user,db).get('incident_access'):return False
     company,code=reference.split(':',1)
     return can_operate_delegation(user,db,int(company),code)
 
