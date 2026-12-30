@@ -169,3 +169,17 @@ def read_procurement_terms(codes):
                     'brand_name':str(row['brand_name'] or '').strip()}
     if set(output)!=set(codes):raise ValueError('Faltan datos de aprovisionamiento de algún material en la empresa 1.')
     return output
+
+
+def read_company_abc_consumption(start: date, end: date):
+    """Ventas netas de toda la empresa para ABC, sin acotar por filtros de artículo."""
+    with connect_sqlserver() as connection, connection.cursor() as cursor:
+        cursor.execute('''SELECT avl.CodigoArticulo AS sku, avc.IdDelegacion AS delegation,
+            SUM(COALESCE(avl.Unidades,0)) AS consumption
+            FROM dbo.AlbaranVentaCabecera avc INNER JOIN dbo.AlbaranVentaLineas avl
+            ON avc.NumeroAlbaran=avl.NumeroAlbaran AND avc.EjercicioAlbaran=avl.EjercicioAlbaran
+            AND avc.CodigoEmpresa=avl.CodigoEmpresa AND avc.SerieAlbaran=avl.SerieAlbaran
+            WHERE avc.CodigoEmpresa=1 AND avc.FechaAlbaran>=%s AND avc.FechaAlbaran<%s
+            GROUP BY avl.CodigoArticulo,avc.IdDelegacion''', (start,end+timedelta(days=1)))
+        return [{'sku':str(row['sku'] or '').strip(), 'delegation':str(row['delegation'] or '').strip(),
+                 'consumption':str(row['consumption'] or 0)} for row in cursor.fetchall()]

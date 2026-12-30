@@ -2,7 +2,7 @@
 from collections import defaultdict
 from math import sqrt
 from statistics import NormalDist
-from .replenishment_engine import Parameters, consumption_reference, demand_statistics, rounded_dispatch
+from .replenishment_engine import Parameters, consumption_reference, demand_statistics, rounded_dispatch, committed_outgoing
 from .replenishment_source import CALCULATION_DELEGATIONS, dispatch_multiple
 
 
@@ -38,7 +38,7 @@ def calculate(source,use_safety_stock=True,service_level=95):
         branches=stock_index[article['sku']]
         complete=set(branches)==set(CALCULATION_DELEGATIONS)
         valid_stock=complete and all(dispatch_multiple(row.get(key)) is not None and (key=='stock' or row[key]>=0) for row in branches.values() for key in ('stock','incoming','outgoing'))
-        position=sum(r['stock']+r['incoming']-r['outgoing'] for r in branches.values()) if valid_stock else None
+        position=sum(r['stock']+r['incoming']-committed_outgoing(r) for r in branches.values()) if valid_stock else None
         notes=[]
         if coverage is None:notes.append('Revisar Aprovisionamiento en EXIT: días de cobertura ausentes o no válidos.')
         if lead is None:notes.append('Revisar DiasReposicion en EXIT: plazo ausente o no válido.')
@@ -70,7 +70,11 @@ def calculate(source,use_safety_stock=True,service_level=95):
         output.append({**article,'stock':sum(r['stock'] for r in branches.values()) if valid_stock else None,
             'incoming':sum(r['incoming'] for r in branches.values()) if valid_stock else None,
             'outgoing':sum(r['outgoing'] for r in branches.values()) if valid_stock else None,
-            'central_stock':branches.get('00',{}).get('stock'),'inventory_position':position,
+            'incoming_exit':sum(r.get('incoming_exit',r['incoming']) for r in branches.values()) if valid_stock else None,
+            'incoming_transit':sum(r.get('incoming_transit',0) or 0 for r in branches.values()) if valid_stock else None,
+            'outgoing_exit':sum(committed_outgoing(r) for r in branches.values()) if valid_stock else None,
+            'outgoing_transit':sum(r.get('outgoing_transit',0) or 0 for r in branches.values()) if valid_stock else None,
+            'central_stock':branches.get('00',{}).get('stock'),'inventory_position':position,'position_method':'TRANSIT_OUTGOING_INFO_V2',
             'coverage_days':coverage,'lead_days':lead,'protection_days':coverage+lead if coverage is not None and lead is not None else None,
             'daily_mean':stats['daily_mean'],'consumption_method':stats['consumption_method'],'gross_sales':stats['gross_sales'],'returns':stats['returns'],
             'monthly_mean':stats['monthly_mean'],'daily_std':stats['daily_std'],'daily_median':stats['daily_median'],'daily_modes':stats['daily_modes'],
