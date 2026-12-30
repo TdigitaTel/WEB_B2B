@@ -53,7 +53,7 @@ class TestSyncManual(TestCase):
             servidor.main()
             sincronizar.assert_not_called()
 
-    def test_informe_muestra_alerta_de_cambios_pendientes(self):
+    def test_informe_no_muestra_aviso_inicial_de_pendientes(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path
         from app.documentos_ia.informes import generar_informe_html
@@ -63,5 +63,7 @@ class TestSyncManual(TestCase):
                 'cambios_sharepoint_pendientes': 2,
             })
             html = archivo.read_text(encoding='utf-8')
-            self.assertIn('Hay 2 documentos sin actualizar en SharePoint', html)
-            self.assertIn('role="alert"', html)
+            self.assertNotIn('documentos sin actualizar en SharePoint', html)
+            self.assertNotIn('Otros adjuntos en respaldo', html)
+            self.assertIn('id="panel-estado-sync" class="panel panel-sync" hidden', html)
+            self.assertIn('id="boton-sync"', html)

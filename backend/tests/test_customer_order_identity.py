@@ -90,3 +90,18 @@ def test_link_respects_scope_year_series_and_ambiguity():
     assert linked_customer_order([web],record,[record])[0] is None
     web.nro_pedido_exit='2026~AL~6008375'
     assert linked_customer_order([web],record,[record])[0] is web
+
+
+def test_exit_order_without_delegation_does_not_break_customer_orders(monkeypatch):
+    oid, record = make_case('89', shadow=False)
+    record = record.model_copy(update={'store_code': ''})
+    monkeypatch.setattr(module, 'fetch_customer_exit_orders', lambda *args, **kwargs: [record])
+    monkeypatch.setattr(module, 'fetch_customer_delivery_statuses', lambda *args: [])
+    response = client().get('/api/v1/orders?state=TODOS')
+    assert response.status_code == 200, response.text
+    rows = response.json()
+    assert any(row['id'] == oid and row['delegation_code'] == '00' for row in rows)
+    unassigned = next(row for row in rows if row['id'] == f'exit:{record.exit_order_id}')
+    assert unassigned['store'] == 'Sin delegación'
+    with SessionLocal() as db:
+        assert not db.scalar(select(Order).where(Order.order_number == record.order_number))

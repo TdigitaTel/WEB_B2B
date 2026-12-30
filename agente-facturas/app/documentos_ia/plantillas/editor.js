@@ -161,11 +161,13 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
     if (formSync && formSync.id === 'form-sync') {
         const boton = document.getElementById('boton-sync');
         const estado = document.getElementById('estado-sync');
+        const panel = document.getElementById('panel-estado-sync');
         const actualizar = document.getElementById('actualizar-informe-sync');
         let versionConsulta = 0;
         let seguimiento = false;
         let temporizador = null;
         function mostrarEnCurso() {
+            if (panel) panel.hidden = false;
             boton.disabled = true;
             boton.textContent = 'Sincronizando…';
             actualizar.hidden = true;
@@ -207,6 +209,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
         }
         formSync.addEventListener('submit', async (evento) => {
             evento.preventDefault();
+            if (panel) panel.hidden = false;
             if (window.location.protocol === 'file:') {
                 estado.textContent = 'Abre el informe desde localhost:8765 para sincronizar.';
                 return;

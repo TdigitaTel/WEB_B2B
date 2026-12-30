@@ -115,6 +115,11 @@ def validar_materiales(datos: dict, texto: str, fila: dict | None = None) -> dic
             notas.append("Referencia de albarán no corroborada")
         if linea["pedido_cliente_linea"] and not etiqueta_presente(linea["pedido_cliente_linea"], pagina):
             notas.append("Pedido asociado no corroborado")
+        if datos.get("revision_ocr"):
+            if "Descripción no corroborada" not in notas:
+                notas.append("Descripción no corroborada")
+            if "Cantidad no corroborada" not in notas:
+                notas.append("Cantidad no corroborada")
         linea.update(posicion=posicion, cantidad=cantidad, cantidad_propuesta=candidata,
                      estado_linea="Revisar" if notas else "Corroborada", motivo_linea="; ".join(notas))
         lineas.append(linea)
@@ -167,7 +172,9 @@ def guardar_detalle_conjunto(db: ConexionDocumental, huella: str, modelo: str,
                 # Solo se cambia la base de las ediciones si su identidad sigue intacta.
                 if antes and antes==nuevas:
                     manual=False
-        if manual or calidad_detalle(resultado) < calidad_detalle(json.loads(guardado[0])):
+        anterior = json.loads(guardado[0])
+        recuperacion_vacia = datos.get("revision_ocr") and not anterior.get("lineas")
+        if manual or (not recuperacion_vacia and calidad_detalle(resultado) < calidad_detalle(anterior)):
             return False
         conservar_cache(db, clave_cache)
     db.execute(SQL_GUARDAR_ANALISIS,
@@ -241,6 +248,17 @@ def procesar_materiales(filas: list[dict], entrada: Path, db: ConexionDocumental
                     db.commit()
                     guardado=db.execute("SELECT resultado FROM analisis WHERE sha256=? AND modelo=? AND version=?",clave_cache).fetchone()
             except (ValueError,OSError,subprocess.SubprocessError) as error:
+                traza.error(error)
+        from .detalle_registro_honorarios import es_registro, leer as leer_honorarios
+        tiene_revision_detalle = db.execute("SELECT 1 FROM revisiones_manuales WHERE sha256=? AND (linea<>'' OR campo='tabla_completa_detalle') LIMIT 1", (fila["sha256"],)).fetchone() if es_registro(fila) else None
+        if es_registro(fila) and not tiene_revision_detalle and (not guardado or not json.loads(guardado[0]).get("lineas")):
+            try:
+                cuerpo, _ = leer_pdf(entrada / fila["archivo_original"], ocr_total=ocr_total)
+                local = leer_honorarios(cuerpo, fila)
+                if local and guardar_detalle_conjunto(db, fila["sha256"], modelo, local, cuerpo, fila, reemplazar=True):
+                    db.commit()
+                    guardado = db.execute("SELECT resultado FROM analisis WHERE sha256=? AND modelo=? AND version=?", clave_cache).fetchone()
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
                 traza.error(error)
         from .wilo import es_wilo, detalle_wilo
         # Recuperación local de ARIAS NADELA: las líneas aparecen agrupadas

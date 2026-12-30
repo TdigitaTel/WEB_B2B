@@ -174,7 +174,8 @@ class TestSincronizacion(TestCase):
             f, met = cargar_ronda(db)
             from app.documentos_ia.revisiones import aplicar_revisiones
             html = generar_informe_html(raiz, aplicar_revisiones(db,f), met).read_text()
-            self.assertIn("Carpetas verificadas: coinciden con PostgreSQL", html)
+            self.assertIn('id="panel-estado-sync" class="panel panel-sync" hidden', html)
+            self.assertNotIn("Carpetas verificadas: coinciden con PostgreSQL", html)
             self.assertIn("Sincronizar SharePoint", html)
             self.assertIn("SharePoint: 3 PDF", html)
             self.assertIn("SharePoint: 0 PDF", html)
