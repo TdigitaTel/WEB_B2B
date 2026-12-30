@@ -354,8 +354,8 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
             if sync.get("errores"):
                 mensaje_sync += " Hay errores. Consulta el historial."
         if pendientes_sync:
-            mensaje_sync = (f"{pendientes_sync} PDF con modificaciones guardadas en PostgreSQL pendientes de sincronizar. "
-                            "El botón Sincronizar SharePoint enviará solo los cambios pendientes y las versiones afectadas.")
+            mensaje_sync = (f"Hay {pendientes_sync} documentos sin actualizar en SharePoint. "
+                            "Pulsa Sincronizar SharePoint para aplicar los cambios pendientes.")
         if marca:
             mensaje_sync += (" · Última sincronización de cambios: " if sync.get("parcial") else " · Última comprobación física de SharePoint: ") + marca
         if sync.get("ultimo_intento"):
@@ -367,7 +367,9 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
         detalles_sync = sync.get("detalles") or []
         lista_sync = ("<details><summary>Incidencias de sincronización</summary><ul>" +
                       "".join(f"<li>{h(m)}</li>" for m in detalles_sync[:100]) + "</ul></details>") if detalles_sync else ""
-        panel_sync = (f'<section class="panel panel-sync"><p id="estado-sync" role="status">{h(mensaje_sync)}</p>'
+        clase_sync = " panel-sync-pendiente" if pendientes_sync else ""
+        rol_alerta = ' role="alert"' if pendientes_sync else ""
+        panel_sync = (f'<section class="panel panel-sync{clase_sync}"{rol_alerta}><p id="estado-sync" role="status">{h(mensaje_sync)}</p>'
                       + '<a id="actualizar-informe-sync" class="boton" href="/" hidden>Actualizar informe</a>'
                       + lista_sync + "</section>")
         boton_sync = ('<form id="form-sync" method="post" action="/sincronizar">'

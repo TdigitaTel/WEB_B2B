@@ -4,7 +4,7 @@ import Replenishment from './Replenishment';
 import Incidents from './Incidents';
 import {RefreshScope} from './AutoRefresh';
 export default function ReplenishmentWorkspace({permissions}:{permissions?:Record<string,boolean>}){
- const calculation=permissions?.replenishment!==false,incidents=Object.entries(permissions||{}).some(([key,value])=>key.startsWith('incident_')&&value);
+ const calculation=permissions?.replenishment!==false,incidents=permissions?.incident_access===true;
  const [tab,setTab]=useState<string|null>(null),[visited,setVisited]=useState<string[]>([]);
  function selectTab(value:string){setTab(value);setVisited(current=>current.includes(value)?current:[...current,value])}
  useEffect(()=>{selectTab(incidents&&(!calculation||window.location.hash.startsWith('#incident='))?'incidents':'calculation');const hash=()=>{if(incidents&&window.location.hash.startsWith('#incident='))selectTab('incidents')};window.addEventListener('hashchange',hash);return()=>window.removeEventListener('hashchange',hash)},[incidents,calculation]);

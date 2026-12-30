@@ -108,7 +108,7 @@ def scoped_type(item,scope):
 def active_target(db,target,kind='WORK'):
     if not target:return None
     user=db.get(User,target['user_id'])
-    if not user or not user.active or user.role not in {'ADMIN','OPERADOR_TIENDA'}:return None
+    if not user or not user.active or user.role not in {'ADMIN','OPERADOR_TIENDA'} or not permissions_for(user,db).get('incident_access'):return None
     return user
 
 def resolve(db,row,step):
@@ -193,6 +193,7 @@ def options(user:User=Depends(operator),db:Session=Depends(get_db)):
     people=[]
     if p.get('incident_config') or p.get('incident_supervise'):
         for account in db.scalars(select(User).where(User.active.is_(True),User.role.in_(['ADMIN','OPERADOR_TIENDA'])).order_by(User.full_name)):
+            if not permissions_for(account,db).get('incident_access'):continue
             account_scope=scope_ids(account,db)
             if scope is not None and account_scope is not None and not set(scope).intersection(account_scope):continue
             people.append({'id':account.id,'name':account.full_name,'email':account.email,'delegations':None if account_scope is None else [key for key in account_scope if scope is None or key in scope]})
@@ -217,7 +218,7 @@ def save_type(code:str,body:SaveType,user:User=Depends(operator),db:Session=Depe
         if step.scope!='REQUESTER' and step.substitute:targets.append(step.substitute)
         for target in targets:
             account=active_target(db,target.model_dump(),step.kind)
-            if not account:fail('El responsable debe ser un usuario web activo')
+            if not account:fail('El responsable debe ser un usuario web activo con acceso a Incidencias')
             own_scope=scope_ids(user,db);account_scope=scope_ids(account,db)
             if own_scope is not None and account_scope is not None and not set(own_scope).intersection(account_scope):fail('El responsable debe compartir una delegación autorizada')
         if cfg.active and step.scope!='REQUESTER' and not (step.general if step.scope=='GENERAL' else step.delegations or step.substitute):fail('Configura responsables antes de activar el flujo')
