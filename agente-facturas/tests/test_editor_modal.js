@@ -95,8 +95,9 @@ async function probarSync() {
     const form = elemento({id:'form-sync'});
     const boton = elemento();
     const estado = elemento();
+    const panel = elemento({hidden:true});
     const actualizar = elemento({hidden:true});
-    const elementos = {'form-sync':form,'boton-sync':boton,'estado-sync':estado,'actualizar-informe-sync':actualizar};
+    const elementos = {'form-sync':form,'boton-sync':boton,'estado-sync':estado,'panel-estado-sync':panel,'actualizar-informe-sync':actualizar};
     let estadoRemoto = {ok:true,en_curso:false,pendientes:2};
     let siguiente = null;
     let peticiones = 0;
@@ -117,7 +118,7 @@ async function probarSync() {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../app/documentos_ia/plantillas/editor.js'),'utf8'),contexto);
     await form.listeners.submit({preventDefault(){}});
     assert.equal(peticiones,1);
-    assert(boton.disabled && estado.textContent.includes('segundo plano'));
+    assert(!panel.hidden && boton.disabled && estado.textContent.includes('segundo plano'));
     assert(siguiente);
     estadoRemoto={ok:true,en_curso:false,pendientes:1,coincide:false};
     await siguiente();

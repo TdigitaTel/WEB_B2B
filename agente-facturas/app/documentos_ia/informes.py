@@ -340,38 +340,11 @@ def generar_informe_html(salida: Path, filas: list[dict], resumen: dict) -> Path
         n = int(actuales.get(estado, 0))
         return f"SharePoint: {n} PDF" + (" · diferencia" if n != estados[estado] else "")
     if consolidadas:
-        marca = str(sync.get("fecha") or "")
-        try:
-            marca = datetime.fromisoformat(marca).strftime("%d/%m/%Y %H:%M:%S")
-        except ValueError:
-            pass
-        coincide = bool(sync.get("coincide")) and not pendientes_sync and Counter(sync.get("deseados", {})) == estados
-        mensaje_sync = ("Carpetas verificadas: coinciden con PostgreSQL." if coincide else
-                        "Sincronización pendiente o con diferencias. Consulta el recuento físico y sincroniza.")
-        if sync.get("parcial"):
-            mensaje_sync = (f"Último lote de cambios · {sync.get('procesados',0)} documentos sincronizados · "
-                            f"{sync.get('movidos',0)} movidos. Recuentos según la última ubicación conocida.")
-            if sync.get("errores"):
-                mensaje_sync += " Hay errores. Consulta el historial."
-        if pendientes_sync:
-            mensaje_sync = (f"Hay {pendientes_sync} documentos sin actualizar en SharePoint. "
-                            "Pulsa Sincronizar SharePoint para aplicar los cambios pendientes.")
-        if marca:
-            mensaje_sync += (" · Última sincronización de cambios: " if sync.get("parcial") else " · Última comprobación física de SharePoint: ") + marca
-        if sync.get("ultimo_intento"):
-            mensaje_sync += " · Último intento fallido: " + str(sync["ultimo_intento"])
-        if sync:
-            mensaje_sync += f" · PDF sin analizar en respaldo: {sync.get('sin_analizar', 0)} · Otros adjuntos en respaldo: {sync.get('adjuntos_no_pdf_respaldo', 0)}"
-            if sync.get("sin_registro") or sync.get("descuadres") or sync.get("errores"):
-                mensaje_sync += f" · Sin registro: {sync.get('sin_registro', 0)} · Descuadres: {sync.get('descuadres', 0)} · Errores: {sync.get('errores', 0)}"
-        detalles_sync = sync.get("detalles") or []
-        lista_sync = ("<details><summary>Incidencias de sincronización</summary><ul>" +
-                      "".join(f"<li>{h(m)}</li>" for m in detalles_sync[:100]) + "</ul></details>") if detalles_sync else ""
-        clase_sync = " panel-sync-pendiente" if pendientes_sync else ""
-        rol_alerta = ' role="alert"' if pendientes_sync else ""
-        panel_sync = (f'<section class="panel panel-sync{clase_sync}"{rol_alerta}><p id="estado-sync" role="status">{h(mensaje_sync)}</p>'
-                      + '<a id="actualizar-informe-sync" class="boton" href="/" hidden>Actualizar informe</a>'
-                      + lista_sync + "</section>")
+        # El estado solo se muestra al iniciar o seguir una sincronización.
+        panel_sync = ('<section id="panel-estado-sync" class="panel panel-sync" hidden>'
+                      '<p id="estado-sync" role="status"></p>'
+                      '<a id="actualizar-informe-sync" class="boton" href="/" hidden>Actualizar informe</a>'
+                      '</section>')
         boton_sync = ('<form id="form-sync" method="post" action="/sincronizar">'
                       '<input type="hidden" name="token" value="__BU_TOKEN_REVISION__">'
                       '<button class="boton" type="submit" id="boton-sync" title="Solo cambios pendientes y versiones afectadas">Sincronizar SharePoint</button></form>')
